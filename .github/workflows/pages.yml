@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   pages:
-    uses: sinikebe/siniverse/.github/workflows/reusable-pages.yml@92b9be1954635cb46856d8eb63e3616fa1dc74a3
+    uses: sinikebe/siniverse/.github/workflows/reusable-pages.yml@f88d03490d7244cb097a4bef1da6d045895ef148
     with:
-      automation_ref: 92b9be1954635cb46856d8eb63e3616fa1dc74a3
+      automation_ref: f88d03490d7244cb097a4bef1da6d045895ef148
