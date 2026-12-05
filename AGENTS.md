@@ -37,8 +37,10 @@ These markers describe the change and do not select a version increment.
 Each integration on dev increments patch once; a merged feature branch counts
 once without recounting its commits. Each approved dev-to-main promotion
 increments the previous production minor once and resets patch to zero.
-`semver:*` labels do not override this policy. Retries reuse the exact assigned
-commit version, and existing tags remain immutable.
+Dev takes that new production version at the promotion source. Integrations
+after that source increment its patch, starting at `X.Y.1`.
+`semver:*` labels do not override this policy. Retries reuse the exact version
+for the same commit and production baseline. Existing tags remain immutable.
 
 Shared CI assigns deployed versions using immutable per-channel tags.
 `package.json` and the root lockfile version remain the local `0.0.1` fallback;
