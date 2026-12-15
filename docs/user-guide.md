@@ -307,6 +307,56 @@ ravitaillement ouvre le même formulaire et conserve ses autres données histori
 Dans le journal, les ravitaillements se distinguent par un repère violet et affichent
 le volume, le remplissage, le prix au litre calculable, le compteur et le montant payé.
 
+### Ordinateur de bord
+
+Dépliez **Ordinateur de bord** dans **Ajouter du carburant** ou dans un
+**Relevé kilométrique**. Ce dernier permet de noter les chiffres après un trajet
+sans créer un achat de carburant. La date de la fiche marque la fin du relevé.
+
+- **Depuis le dernier plein complet** prend le plein précédent comme départ.
+  Les achats intermédiaires font partie du calcul à la station.
+- **Journée du relevé** et **7 derniers jours** utilisent le compteur de la
+  veille ou de sept jours auparavant quand il existe une seule valeur à cette
+  date. Si la remise à zéro a eu lieu à un autre kilométrage, saisissez-le.
+  Pour comparer les litres à la station, confirmez le compteur de départ
+  correspondant au plein. Une date identique ne suffit pas.
+- **Période personnalisée** permet de choisir le jour du départ, y compris
+  celui de l’arrivée. En cas de relevés multiples, précisez le compteur initial.
+
+Renseignez librement la moyenne en L/100 km, les kilomètres parcourus, le total
+consommé en litres, la vitesse moyenne et les kilomètres sans consommation.
+Choisissez séparément les valeurs à retenir pour la distance, le volume et la
+moyenne. Par défaut, le calcul divise les litres ajoutés par la distance au
+compteur puis multiplie par 100. Il suit les sources choisies pour le volume
+et la distance. La moyenne de bord et celle issue des seuls tickets et compteurs
+restent sélectionnables. Une valeur de bord disponible peut aussi combler une
+mesure manquante. Les tickets, le prix d’achat, le stock et le compteur du
+véhicule restent inchangés.
+
+Un écart important apparaît en orange avec du texte explicatif. Les deux
+seuils doivent être atteints pour chaque comparaison.
+
+| Mesure | Écart relatif | Écart minimal |
+|---|---|---|
+| Distance | 5 % | 2 km |
+| Volume consommé | 10 % | 0,5 L |
+| Consommation moyenne | 10 % | 0,2 L/100 km |
+
+Garapp vérifie aussi la cohérence des trois chiffres entre eux, la distance
+sans consommation, la durée de conduite impliquée par la vitesse, les dates,
+les compteurs, les doublons potentiels et la capacité théorique. Un prix au
+litre très inhabituel par rapport aux derniers achats invite à vérifier les
+virgules. Les avertissements laissent le choix de la valeur à retenir.
+
+**Statistiques → Relevés de bord** conserve chaque période séparément.
+Ouvrez une ligne pour consulter le détail et les deux sources. Plusieurs
+relevés qui s’enchaînent de façon unique entre deux pleins permettent de
+contrôler leur cumul. Seul un relevé du plein final couvrant exactement ce
+cycle modifie la moyenne pondérée et sa courbe. Ainsi, une journée incluse
+dans une semaine de conduite ne se retrouve pas comptée deux fois.
+
+### Calculs entre pleins
+
 - **Consommation en L/100 km** : litres ajoutés après un premier plein complet, ajouts
   partiels inclus, jusqu'au plein complet suivant, divisés par la distance du cycle,
   puis multipliés par 100. Le volume du plein initial ne fait pas partie du cycle.
@@ -472,6 +522,14 @@ les instructions adaptées au navigateur. Une première ouverture connectée pr�
 les ressources publiques. Le panneau confirme quand Garapp peut être rouvert hors
 connexion. Le garage et les documents restent dans leur stockage local, hors du cache
 de l'application.
+
+Pour le premier lancement, ouvrez Garapp en ligne et attendez la confirmation
+de disponibilité dans ce panneau. Après fermeture complète, vous pouvez ouvrir
+Garapp sans réseau et enregistrer des modifications. Une fois la synchronisation
+automatique activée sur un dossier Drive lié, Garapp vérifie la dernière version
+confirmée au retour du réseau ou à la prochaine ouverture en ligne. Seules les
+modifications du contenu créent une nouvelle sauvegarde. Si un autre appareil
+a également travaillé sur le garage, comparez les deux versions conservées.
 
 Une nouvelle version est proposée par un bandeau et son activation demande un clic.
 Les formulaires ouverts, imports, conflits et écritures en cours empêchent le

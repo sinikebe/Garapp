@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGarage, recordCost } from '../public/assets/js/garage.js';
-import { updateFuelEntry, fuelUnitPrice } from '../public/assets/js/fuel-entry.js';
+import { updateFuelEntry, fuelUnitPrice, receiptReview } from '../public/assets/js/fuel-entry.js';
 
 const values = () => ({ date: '2026-01-04', odometer: '12500', litres: '42,5', totalAmount: '76,50', fullTank: 'true', notes: '', documents: [] });
 const parsed = (record) => parseGarage(JSON.stringify({ version: 2, vehicles: [{ id: 'fiction', name: 'Véhicule fictif', components: [], records: [record] }] })).vehicles[0].records[0];
@@ -51,6 +51,19 @@ test('editing a historical fuel entry preserves hidden detail, extensions, docum
   const detailed = parsed({ ...original, lines: [{ id: 'line', label: 'Achat fictif', kind: 'other', amount: '76.5', effect: 'none' }] });
   const retained = parsed(updateFuelEntry(detailed, { ...values(), documents: detailed.documents }));
   assert.deepEqual(retained.lines, detailed.lines);
+});
+
+test('receipt checks use only comparable earlier purchases and never change the price or tank', () => {
+  const records = ['one', 'two'].map((id) => parsed(updateFuelEntry({ id }, values())));
+  const vehicle = { records, fuelTankCapacity: '50' };
+  const draft = parsed(updateFuelEntry({ id: 'draft' }, { ...values(), date: '2026-03-03', litres: '425' }));
+  assert.equal(receiptReview(vehicle, draft).length, 2);
+  assert.equal(draft.fuel.litres, '425'); assert.equal(vehicle.fuelTankCapacity, '50');
+  assert.equal(receiptReview(vehicle, { ...draft, status: 'planned' }).length, 0);
+  assert.equal(receiptReview(vehicle, { ...draft, id: 'one' }).length, 1);
+  assert.equal(receiptReview(vehicle, { ...draft, date: '2025-01-01' }).length, 1);
+  assert.equal(receiptReview(vehicle, { ...draft, totalAmount: null }).length, 1);
+  assert.deepEqual(receiptReview(vehicle, { ...draft, fuel: { litres: '42.5' } }), []);
 });
 
 test('invalid fuel quantities and counters cannot be saved through the small editor', () => {

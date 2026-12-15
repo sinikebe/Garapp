@@ -2,6 +2,7 @@
 import { today, recordCost } from './garage.js';
 import { sumAmounts } from './amounts.js';
 import { mileageHistory, statisticsRange } from './statistics.js';
+import { checkTripSeries, compareTrip, tripContext } from './trip-computer.js';
 
 const inRange = (date, range) => (!range.start || date >= range.start) && date <= range.end;
 const sumKnown = (values) => values.some((value) => value !== null) ? sumAmounts(values) : null;
@@ -69,7 +70,7 @@ const purchasePrice = (record) => {
 };
 
 /** Rebuild the moving tank price from active history; never persist derived stock. */
-function valueCycles(history, cycles, capacity, readings) {
+function valueCycles(history, cycles, capacity, readings, intervals) {
   const byEnd = new Map(cycles.map((cycle) => [cycle.to.id, cycle]));
   let previousFull = null, tankPrice = null;
   for (let index = 0; index < history.length; index++) {
@@ -82,16 +83,21 @@ function valueCycles(history, cycles, capacity, readings) {
       previousFull = index;
       continue;
     }
-    const cycle = byEnd.get(end.id);
+    // A selected zero distance cannot be averaged, but the verified receipts
+    // must still carry the real tank mixture forward to the following trip.
+    const raw = intervals.get(end.id);
+    const cycle = byEnd.get(end.id) ?? (raw?.distance > 0 ? { ...raw, counterDistance: raw.distance } : null);
     let cost = 0, stock = capacity, price = tankPrice, valid = capacity > 0;
-    if (!cycle || cycle.from.id !== history[previousFull].id) valid = false;
+    if (!cycle || cycle.litres == null || cycle.from.id !== history[previousFull].id) valid = false;
     if (valid) {
       const additions = history.slice(previousFull + 1, index + 1);
       let previous = cycle.from;
       for (const addition of additions) {
         // Partial fills need an observable or admissibly interpolated distance too.
         const segment = additions.length === 1 ? { distance: cycle.distance } : measureCycleDistance(previous, addition, readings);
-        const consumed = segment.reason ? NaN : Number(cycle.litres) * segment.distance / cycle.distance;
+        // Stock follows receipts, even if the driver prefers another distance.
+        const consumed = segment.reason ? NaN : additions.length === 1 ? Number(cycle.litres)
+          : Number(cycle.litres) * segment.distance / (cycle.counterDistance ?? 0);
         const added = Number(addition.fuel?.litres);
         const remaining = stock - consumed;
         const tolerance = Math.max(1, capacity) * 1e-9;
@@ -129,16 +135,15 @@ function estimatedCostSummary(cycles) {
   };
 }
 
-export function fuelStatistics(vehicle, { period = 'all', date = today() } = {}) {
-  const range = statisticsRange(period, date);
+/** Shared by live form checks, the journal and the statistical views. */
+export function fuelPeriods(vehicle, date = today()) {
   const actual = vehicle.records.filter((record) => record.type === 'fuel' && record.status !== 'planned');
   const undated = actual.filter((record) => !record.date).length;
   const future = actual.filter((record) => record.date > date).length;
   const history = actual.filter((record) => record.date && record.date <= date).sort((a, b) => a.date.localeCompare(b.date) || (a.odometer ?? Infinity) - (b.odometer ?? Infinity) || a.id.localeCompare(b.id));
   const theoreticalTankCapacity = vehicle.fuelTankCapacity ?? null;
   const effectiveTankCapacity = Math.max(Number(theoreticalTankCapacity), Number(largestRecordedRefuel(vehicle, date)));
-  const records = history.filter((record) => inRange(record.date, range));
-  const cycles = [], issues = [];
+  const intervals = new Map(), issues = [];
   const readings = mileageHistory(vehicle, { date }).groups;
   const daily = new Map();
   for (const record of history) {
@@ -154,16 +159,16 @@ export function fuelStatistics(vehicle, { period = 'all', date = today() } = {})
     });
     return duplicate || entries.length > 1 && entries.some((entry) => entry.fuel?.fullTank === true) && entries.some((entry) => entry.odometer === null);
   }).map(([entryDate]) => entryDate));
-  let anchor = null, previousKnown = null, litres = '0', complete = true;
+  let anchor = null, previousKnown = null, litres = '0', complete = true, decreasing = false;
   for (const record of history) {
     if (ambiguousDays.has(record.date)) {
       issues.push({ id: record.id, date: record.date, reason: 'ambiguous' });
-      anchor = previousKnown = null; litres = '0'; complete = true;
+      anchor = previousKnown = null; litres = '0'; complete = true; decreasing = false;
       continue;
     }
     if (record.odometer !== null && previousKnown !== null && record.odometer < previousKnown) {
       issues.push({ id: record.id, date: record.date, reason: 'decrease' });
-      anchor = null; litres = '0'; complete = true;
+      decreasing = true;
     }
     if (record.odometer !== null) previousKnown = record.odometer;
     if (anchor) {
@@ -171,15 +176,50 @@ export function fuelStatistics(vehicle, { period = 'all', date = today() } = {})
       else litres = sumAmounts([litres, record.fuel.litres]);
     }
     if (record.fuel?.fullTank === true) {
-      if (anchor && complete && !undated) {
-        const result = measureCycleDistance(anchor, record, readings);
-        if (result.reason) issues.push({ id: record.id, date: record.date, reason: result.reason });
-        else cycles.push({ from: anchor, to: record, litres, distance: result.distance, consumption: ratio(litres, result.distance), estimated: result.estimated });
+      if (anchor && !undated) {
+        const result = decreasing ? { reason: 'decrease' } : measureCycleDistance(anchor, record, readings);
+        if (result.reason && !decreasing) issues.push({ id: record.id, date: record.date, reason: result.reason });
+        intervals.set(record.id, { from: anchor, to: record, litres: complete ? litres : null, ...result });
       }
-      anchor = record; litres = '0'; complete = true;
+      anchor = record; litres = '0'; complete = true; decreasing = false;
     }
   }
-  valueCycles(history, cycles, effectiveTankCapacity, readings);
+  const context = tripContext(vehicle, readings, history, date, intervals, ambiguousDays, undated), trips = new Map();
+  for (const record of vehicle.records) {
+    if (record.tripComputer) trips.set(record.id, compareTrip(record, context, intervals.get(record.id)));
+  }
+  if (trips.size > 1) checkTripSeries(trips, intervals);
+  const cycles = [];
+  for (const interval of intervals.values()) {
+    const trip = trips.get(interval.to.id);
+    const selected = trip?.match ? trip.selected : null;
+    const distance = selected?.distance ?? interval.distance;
+    const consumption = selected?.consumption ?? (interval.litres === null ? null : ratio(interval.litres, distance));
+    if (!(distance > 0) || consumption == null) continue;
+    const sources = selected && trip.sources;
+    const dashboard = !!sources && (sources.distance === 'dashboard' || sources.consumption === 'dashboard'
+      || sources.consumption === 'reference' && sources.consumed === 'dashboard');
+    cycles.push({ ...interval, counterDistance: interval.distance, distance, consumption, dashboard,
+      estimated: !!interval.estimated && (!selected || trip.sources.distance !== 'dashboard') });
+  }
+  return { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, tankIntervals: intervals };
+}
+
+function consumptionSummary(cycles, distance) {
+  const dashboardCycles = cycles.filter((cycle) => cycle.dashboard).length;
+  const consumption = dashboardCycles
+    ? cycles.reduce((sum, cycle) => sum + cycle.consumption * cycle.distance, 0) / distance
+    : ratio(sumAmounts(cycles.map((cycle) => cycle.litres)), distance);
+  return { consumption, dashboardCycles };
+}
+
+export function fuelStatistics(vehicle, { period = 'all', date = today() } = {}) {
+  const range = statisticsRange(period, date);
+  const { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, tankIntervals } = fuelPeriods(vehicle, date);
+  const records = history.filter((record) => inRange(record.date, range));
+  const selectedTrips = [...trips.values()].filter(({ record }) => record.status !== 'planned' && record.date && inRange(record.date, range))
+    .sort((a, b) => b.end.localeCompare(a.end) || (b.endKm ?? 0) - (a.endKm ?? 0));
+  valueCycles(history, cycles, effectiveTankCapacity, readings, tankIntervals);
   const selectedCycles = cycles.filter((cycle) => inRange(cycle.to.date, range));
   const intervals = [];
   for (let i = 1; i < readings.length; i++) {
@@ -216,7 +256,7 @@ export function fuelStatistics(vehicle, { period = 'all', date = today() } = {})
       litres: sumKnown(purchases.map((record) => record.fuel?.litres ?? null)), missingLitres: purchases.filter((record) => record.fuel?.litres == null).length,
       distance: known.length ? known.reduce((sum, interval) => sum + interval.distance, 0) : null,
       distanceIssues: distances.length - known.length,
-      consumption: ratio(sumAmounts(finished.map((cycle) => cycle.litres)), cycleDistance),
+      ...consumptionSummary(finished, cycleDistance),
     };
   });
   const costs = records.map(recordCost), knownDistances = intervals.filter((interval) => interval.distance !== null);
@@ -231,7 +271,7 @@ export function fuelStatistics(vehicle, { period = 'all', date = today() } = {})
     averagePricePerLitre: price.value, priceExcluded: price.excluded,
     distance: knownDistances.length ? knownDistances.reduce((sum, interval) => sum + interval.distance, 0) : null,
     distanceIssues: intervals.length - knownDistances.length,
-    consumption: ratio(sumAmounts(selectedCycles.map((cycle) => cycle.litres)), cycleDistance), cycleDistance,
+    ...consumptionSummary(selectedCycles, cycleDistance), cycleDistance, trips: selectedTrips,
   };
 }
 
