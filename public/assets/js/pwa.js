@@ -78,10 +78,11 @@ function talk(worker, type, timeout = 15000) {
   });
 }
 
-async function refreshOffline() {
+async function refreshOffline(repair = false) {
   try {
     const result = await talk(registration?.active, 'OFFLINE_STATUS');
     offlineReady = result.ready;
+    if (repair && !offlineReady && navigator.onLine && !registration.installing && !registration.waiting) await prepare();
   } catch { offlineReady = false; }
   render();
 }
@@ -111,7 +112,7 @@ async function checkUpdate() {
     lastCheck = Date.now();
     if (registration.waiting) noteWaiting(registration.waiting);
     feedback(registration.installing ? 'Une version de Garapp est en cours de préparation.' : registration.waiting ? 'Une mise à jour est disponible. Fermer ce panneau pour accéder au bouton de mise à jour.' : 'Recherche terminée. Aucune nouvelle version prête à installer.');
-    await refreshOffline();
+    await refreshOffline(true);
   } catch { feedback('La recherche de mise à jour est indisponible actuellement. Le garage ouvert reste utilisable.'); }
   finally { checking = false; render(); }
 }
@@ -142,7 +143,7 @@ async function register() {
   registration.addEventListener('updatefound', () => watch(registration.installing));
   watch(registration.installing);
   if (registration.waiting) { noteWaiting(registration.waiting); watch(registration.waiting); }
-  if (registration.active) await refreshOffline();
+  if (registration.active) await refreshOffline(true);
 }
 
 function open() {
@@ -195,7 +196,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('cont
   }
   void refreshOffline(); render();
 });
-for (const event of ['online', 'offline']) window.addEventListener(event, () => { render(); if (event === 'online' && Date.now() - lastCheck > 300000) void checkUpdate(); });
+for (const event of ['online', 'offline']) window.addEventListener(event, () => { render(); if (event === 'online' && (!offlineReady || Date.now() - lastCheck > 300000)) void checkUpdate(); });
 window.addEventListener('focus', () => { if (navigator.onLine !== false && Date.now() - lastCheck > 300000) void checkUpdate(); });
 const mode = window.matchMedia('(display-mode: standalone)');
 mode.addEventListener?.('change', render);

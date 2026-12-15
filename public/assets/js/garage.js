@@ -6,6 +6,7 @@ import { validateComponentLayout } from './component-layout.js';
 import { validateInsuranceContract, validateInsurancePayment } from './insurance-schema.js';
 import { DEPLOYMENT, deploymentStoragePath } from './deployment-config.js';
 import { validateMaintenanceCheck, validateMaintenanceLink } from './maintenance-schema.js';
+import { validateTrip } from './trip-computer.js';
 export const VERSION = 2;
 export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
@@ -210,6 +211,7 @@ export function parseGarage(raw) {
     const readRecord = (record) => {
       uniqueId(record, recordIds);
       validateMaintenanceLink(record);
+      validateTrip(record.tripComputer);
       check(label(record.title) && validDate(record.date ?? null) && nullableInteger(record.odometer ?? null));
       const type = record.type ?? 'unclassified';
       const status = record.status ?? 'done';

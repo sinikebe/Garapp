@@ -1,6 +1,7 @@
 /** Differences-only backup comparison. Display choices never modify source copies. */
 import { escapeHtml as esc } from './ui-format.js';
 import { TYPES, LINE_TYPES, EFFECTS } from './garage.js';
+import { TRIP_PERIODS } from './trip-computer.js';
 import { COMPONENT_KINDS, COMPONENT_ZONES, COMPONENT_SIDES } from './component-catalog.js';
 
 let sequence = 0;
@@ -18,6 +19,9 @@ const FIELD_NAMES = {
   maintenanceChecks: 'Contrôles réguliers', maintenanceDefaultsVersion: 'Préparation des rappels standard', presetKey: 'Conseil de référence', maintenanceCheckId: 'Contrôle régulier associé', intervalDays: 'Fréquence en jours', enabled: 'Rappel actif',
   spatial: 'Emplacement', zone: 'Zone', side: 'Côté', presenceOrigin: 'Provenance',
   fuel: 'Carburant', litres: 'Quantité en litres', fullTank: 'Plein complet',
+  tripComputer: 'Relevé de bord', startDate: 'Début du relevé', startOdometer: 'Compteur de départ',
+  consumption: 'Consommation moyenne', consumed: 'Litres consommés', distance: 'Distance parcourue', speed: 'Vitesse moyenne', coasting: 'Distance sans consommation',
+  consumptionSource: 'Source de la moyenne', consumedSource: 'Source du volume', distanceSource: 'Source de la distance',
   insurances: 'Contrats d’assurance', insurance: 'Échéance d’assurance', provider: 'Assureur', reference: 'Référence',
   firstDate: 'Première échéance', endDate: 'Fin du contrat', debitDay: 'Jour du prélèvement', tariffs: 'Tarifs', from: 'À partir du mois',
   skippedPeriods: 'Échéances exclues', contractId: 'Contrat associé', period: 'Mois', generated: 'Échéance générée',
@@ -25,10 +29,11 @@ const FIELD_NAMES = {
   componentLayout: 'Disposition du véhicule', trashedRecords: 'Fiches dans la corbeille',
 };
 const COLLECTION_ROLES = { garage: { vehicles: 'vehicle', documents: 'document' }, vehicle: { components: 'component', records: 'record', insurances: 'insurance', maintenanceChecks: 'maintenanceCheck', documents: 'document' }, record: { lines: 'line', documents: 'document' }, component: { documents: 'document' }, insurance: { documents: 'document' }, line: { documents: 'document' } };
-const OBJECT_ROLES = { vehicle: { componentLayout: 'layout', trashedRecords: 'trash' }, record: { fuel: 'fuel', insurance: 'payment' }, component: { spatial: 'spatial' }, insurance: { tariffs: 'tariff' }, trash: { record: 'record' } };
+const OBJECT_ROLES = { vehicle: { componentLayout: 'layout', trashedRecords: 'trash' }, record: { fuel: 'fuel', insurance: 'payment', tripComputer: 'trip' }, component: { spatial: 'spatial' }, insurance: { tariffs: 'tariff' }, trash: { record: 'record' } };
 const member = (values, key) => values && Object.hasOwn(values, key) ? values[key] : undefined;
 const childRole = (role, key) => member(member(COLLECTION_ROLES, role), key) ?? member(member(OBJECT_ROLES, role), key) ?? null;
-const ENUMS = { record: { type: TYPES, status: { done: 'Réalisé', planned: 'Prévu', incomplete: 'Incomplet' } }, line: { kind: LINE_TYPES, effect: EFFECTS }, spatial: { kind: COMPONENT_KINDS, zone: COMPONENT_ZONES, side: COMPONENT_SIDES, presenceOrigin: { manual: 'Saisie manuelle', record: 'Intervention' } } };
+const tripSources = { reference: 'Calcul si disponible', dashboard: 'Tableau de bord', station: 'Station et compteur' };
+const ENUMS = { trip: { period: TRIP_PERIODS, consumptionSource: tripSources, consumedSource: tripSources, distanceSource: tripSources }, record: { type: TYPES, status: { done: 'Réalisé', planned: 'Prévu', incomplete: 'Incomplet' } }, line: { kind: LINE_TYPES, effect: EFFECTS }, spatial: { kind: COMPONENT_KINDS, zone: COMPONENT_ZONES, side: COMPONENT_SIDES, presenceOrigin: { manual: 'Saisie manuelle', record: 'Intervention' } } };
 const documentValue = (value) => value && typeof value === 'object' && !Array.isArray(value) && typeof value.dataUrl === 'string';
 const countLabel = (count, singular, plural = `${singular}s`) => `${count} ${count === 1 ? singular : plural}`;
 const labelFor = (key, role = 'known') => role ? member(FIELD_NAMES, key) ?? key : key;
@@ -95,8 +100,9 @@ function preview(value, depth = 0, key = '', role = null) {
   const entries = Object.entries(value).filter(([field]) => field !== 'id' && field !== 'dataUrl');
   if (!entries.length) return '<span class="merge-muted">Objet vide</span>';
   if (depth >= 3) return `<span>${countLabel(entries.length, 'propriété', 'propriétés')}</span>`;
-  const content = entries.slice(0, 8).map(([field, item]) => `<div><dt>${esc(labelFor(field, role))}</dt><dd>${preview(item, depth + 1, field, item && typeof item === 'object' ? childRole(role, field) : role)}</dd></div>`).join('');
-  return `<dl class="merge-value-fields">${content}</dl>${entries.length > 8 ? `<span class="merge-muted">${entries.length - 8} autre(s) propriété(s) dans cette copie.</span>` : ''}`;
+  const limit = role === 'trip' ? 12 : 8;
+  const content = entries.slice(0, limit).map(([field, item]) => `<div><dt>${esc(labelFor(field, role))}</dt><dd>${preview(item, depth + 1, field, item && typeof item === 'object' ? childRole(role, field) : role)}</dd></div>`).join('');
+  return `<dl class="merge-value-fields">${content}</dl>${entries.length > limit ? `<span class="merge-muted">${entries.length - limit} autre(s) propriété(s) dans cette copie.</span>` : ''}`;
 }
 
 function contentDiffers(difference) {

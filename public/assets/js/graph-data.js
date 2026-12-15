@@ -78,6 +78,7 @@ export function graphData(vehicle, options = {}) {
       ['consumption', 'consumption', !!bucket?.estimatedCycles],
       ['price', 'averagePricePerLitre', false], ['costkm', 'estimatedCostPerKm', true],
     ]) series[name].points.push({ ...point, values: valuesOf(bucket?.[field]), estimated,
+      dashboard: name === 'consumption' && !!bucket?.dashboardCycles,
       records: name === 'costkm' || name === 'consumption' ? bucket?.cycles.flatMap((cycle) => [cycle.from, cycle.to]) ?? [] : bucket?.records ?? [],
       excluded: name === 'costkm' ? bucket?.uncostedCycles ?? 0 : name === 'price' ? bucket?.priceExcluded ?? 0 : 0,
       excludedLabel: name === 'costkm' ? 'cycle(s) sans coût estimable' : 'achat(s) sans prix calculable',

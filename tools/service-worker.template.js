@@ -13,7 +13,9 @@ const ownPage = (url) => {
 };
 
 async function verifiedResponse(asset) {
-  const url = new URL(asset.path, ROOT);
+  // Static hosting canonicalizes index.html with a redirect. Fetch the scope
+  // itself, keeping the same hash, cache key and strict redirect checks.
+  const url = new URL(asset.path === 'index.html' ? './' : asset.path, ROOT);
   // A release-specific query also avoids accepting stale CDN responses.
   url.searchParams.set('garapp-cache', RELEASE);
   const response = await fetch(new Request(url, { cache: 'reload', credentials: 'same-origin' }));

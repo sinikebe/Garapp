@@ -17,6 +17,7 @@ const labels = {
   maintenanceChecks: 'Contrôles réguliers', maintenanceDefaultsVersion: 'Préparation des rappels standard', presetKey: 'Conseil de référence', maintenanceCheckId: 'Contrôle régulier associé', intervalDays: 'Fréquence en jours', enabled: 'Rappel actif',
   coverDocumentId: 'Visuel du véhicule', example: 'Véhicule de démonstration',
   litres: 'Quantité de carburant', fullTank: 'Plein complet', provider: 'Assureur', reference: 'Référence',
+  tripComputer: 'Relevé de bord',
   firstDate: 'Première échéance', endDate: 'Fin du contrat', debitDay: 'Jour du prélèvement',
   tariffs: 'Tarifs', skippedPeriods: 'Échéances exclues', contractId: 'Contrat associé', period: 'Mois',
   deletedAt: 'Date de mise à la corbeille', position: 'Position précédente', spatial: 'Emplacement du composant',
@@ -116,6 +117,8 @@ export function compareGarages(local, incoming) {
 
   const visit = (a, b, role, path, context) => {
     if (equal(a, b)) return literal(a);
+    // Keep the period, values and chosen sources together across devices.
+    if (path.length === 5 && path[0] === 'vehicles' && path[2] === 'records' && path[4] === 'tripComputer') return change(a, b, path, labels.tripComputer, context);
     if (a === absent || b === absent || !object(a) || !object(b)) return change(a, b, path, fieldLabel(path.at(-1)), context);
     const entries = [];
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {

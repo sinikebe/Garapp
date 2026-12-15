@@ -14,7 +14,7 @@ class Element extends EventTarget {
   close() { this.open = false; }
 }
 
-function frontend({ waiting = true, controlled = true, ready = true, baseUrl = 'https://example.test/Garapp/dev/', environment = 'legacy' } = {}) {
+function frontend({ waiting = true, controlled = true, ready = true, cached = true, online = true, baseUrl = 'https://example.test/Garapp/dev/', environment = 'legacy' } = {}) {
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const window = new EventTarget();
@@ -30,7 +30,8 @@ function frontend({ waiting = true, controlled = true, ready = true, baseUrl = '
     state, scriptURL: `${baseUrl}sw.js`, messages: [],
     postMessage(message, ports) {
       this.messages.push(message);
-      if (ports?.[0]) { ports[0].postMessage({ ok: true, ready: true, release: 'synthetic-release' }); ports[0].close(); }
+      if (message.type === 'PREPARE_OFFLINE') cached = true;
+      if (ports?.[0]) { ports[0].postMessage({ ok: true, ready: cached, release: 'synthetic-release' }); ports[0].close(); }
     },
   });
   const active = makeWorker('activated'), next = makeWorker('installed');
@@ -38,7 +39,7 @@ function frontend({ waiting = true, controlled = true, ready = true, baseUrl = '
   serviceWorker.controller = controlled ? active : null;
   const calls = { registrations: [], reloads: 0 };
   serviceWorker.register = async (url, options) => { calls.registrations.push({ url: String(url), ...options }); return registration; };
-  const navigator = { serviceWorker, onLine: true };
+  const navigator = { serviceWorker, onLine: online };
   const timers = new Set();
   const context = {
     window, document, navigator, URL, Event, MessageChannel,
@@ -68,6 +69,17 @@ test('the installation interface registers only its own publication scope and se
   assert.equal(app.get('app-manifest').href, 'https://example.test/Garapp/dev/manifest-dev.webmanifest');
   assert.match(app.get('pwa-offline').textContent, /prêt à être rouvert sans connexion/);
   assert.equal(app.get('pwa-update-banner').hidden, true);
+});
+
+test('a damaged generation is repaired on reconnection without reloading open work', async (t) => {
+  const app = frontend({ waiting: false, cached: false, online: false });
+  t.after(() => app.close()); await flush();
+  assert.equal(app.active.messages.some(({ type }) => type === 'PREPARE_OFFLINE'), false);
+  app.navigator.onLine = true; app.window.dispatchEvent(new Event('online'));
+  await flush(); await flush();
+  assert.equal(app.active.messages.filter(({ type }) => type === 'PREPARE_OFFLINE').length, 1);
+  assert.match(app.get('pwa-offline').textContent, /prêt à être rouvert/);
+  assert.equal(app.calls.reloads, 0);
 });
 
 test('a dev branch served at a distinct hostname root keeps its dev manifest and worker scope', async (t) => {
