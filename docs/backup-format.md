@@ -244,6 +244,7 @@ si aucune intervention ne les documente.
 | `notes`, `content` | chaînes facultatives | Commentaires et corps de fiche |
 | `documents` | tableau facultatif | Justificatifs, factures, photos, etc. |
 | `fuel` | objet facultatif | Quantité et indication de plein complet pour un événement carburant |
+| `tripComputer` | objet facultatif | Mesures de bord, période et choix des sources |
 | `insurance` | objet facultatif | Contrat et mois d’un prélèvement d’assurance récurrent |
 
 Les identifiants de `observedComponentIds` doivent désigner des composants du même
@@ -253,6 +254,24 @@ composant réunit observations, remplacements et lignes associées ; seuls les
 remplacements explicites réinitialisent ses repères. Les propositions visibles
 dans l’éditeur d’intervention peuvent créer un composant et son lien dans la même
 transaction d’enregistrement.
+
+### Relevé de bord
+
+Une fiche carburant ou kilométrique peut conserver un objet `tripComputer`.
+La date et le compteur de la fiche correspondent à la fin de la période.
+L’absence de cet objet conserve les calculs historiques. En cas de fusion,
+la période, les mesures et leurs sources forment un seul choix.
+
+| Champ | Valeurs |
+|---|---|
+| `period` | `tank` depuis le plein complet précédent, `day` journée, `week` sept jours, `custom` dates personnalisées |
+| `startDate` | Date ISO obligatoire pour `custom`, sinon `null` |
+| `startOdometer` | Compteur de départ facultatif en km entiers ou `null` |
+| `consumption`, `distance`, `consumed`, `speed`, `coasting` | Chaînes décimales non négatives respectivement en L/100 km, km, L, km/h et km sans consommation. Une valeur inconnue reste `null` |
+| `distanceSource`, `consumedSource`, `consumptionSource` | `reference` pour le calcul par défaut, `dashboard` pour la mesure de bord. `consumptionSource` accepte également `station` pour conserver le rapport des litres ajoutés au compteur indépendamment des deux autres choix |
+
+Les contrôles, écarts, valeurs déduites et cumuls sont recalculés à la lecture.
+Les préférences ne réécrivent ni les compteurs d’origine ni les achats.
 
 ### Événement carburant
 
@@ -285,7 +304,8 @@ additionnés aux montants. Le carburant entre dans le périmètre de dépenses
 La consommation est calculée entre deux pleins complets : les litres ajoutés
 après le premier plein, ajouts partiels inclus, jusqu’au plein final sont divisés
 par les kilomètres entre les deux pleins, puis multipliés par 100. Une quantité
-manquante invalide le cycle concerné ; le plein complet suivant peut servir de
+manquante empêche le calcul à la station. Une mesure de bord couvrant le cycle
+peut fournir la consommation si sa distance est connue. Le plein suivant peut servir de
 nouveau départ. Un événement carburant sans date empêche de situer les ajouts et
 laisse la consommation inconnue. Aucun résultat ne doit être déduit d’une simple
 quantité partielle ou d’une capacité de réservoir supposée.

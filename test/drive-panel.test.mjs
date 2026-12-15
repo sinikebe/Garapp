@@ -19,7 +19,7 @@ class Element extends EventTarget {
   querySelectorAll(selector) { return this.children.flatMap((child) => [...(selector.split(',').map((value) => value.trim()).includes(child.tag) ? [child] : []), ...child.querySelectorAll(selector)]); }
 }
 
-async function frontend({ appClientId = clientId, localClientId = '', connectedBefore = false, development = true, loader, restoreGate, origin = 'https://example.test', workerClass, search = '', hash = '' } = {}) {
+async function frontend({ appClientId = clientId, localClientId = '', connectedBefore = false, development = true, loader, restoreGate, origin = 'https://example.test', workerClass, search = '', hash = '', online = true } = {}) {
   const elements = new Map(), calls = { loads: 0, popups: 0, connected: 0, localReads: 0, opened: 0 };
   const path = development ? '/Garapp/dev/' : '/Garapp/';
   const key = `garapp.workspace.v1:${path}`;
@@ -32,6 +32,8 @@ async function frontend({ appClientId = clientId, localClientId = '', connectedB
     hasGrantedAllScopes(response, scope) { return response.scope === scope; },
   };
   const window = new EventTarget(), document = new EventTarget();
+  document.visibilityState = 'visible';
+  const navigator = { onLine: online };
   document.getElementById = get;
   document.createElement = (tag) => new Element(tag);
   const location = { origin, pathname: path, search, hash, href: `${origin}${path}${search}${hash}` };
@@ -42,7 +44,7 @@ async function frontend({ appClientId = clientId, localClientId = '', connectedB
     disconnect() { this.api = null; }
   }
   const context = {
-    window, document, location, history, Date, URL, WorkerDriveAuthorization: workerClass, consumeWorkerFailure,
+    window, document, navigator, location, history, Date, URL, WorkerDriveAuthorization: workerClass, consumeWorkerFailure,
     localStorage: { getItem(name) { if (name.includes('drive-client')) calls.localReads++; return storage.get(name) ?? null; }, setItem(name, value) { storage.set(name, value); }, removeItem(name) { storage.delete(name); } },
     DRIVE_CLIENT_IDS: { dev: appClientId, main: appClientId }, validClientId, DriveAuthorization, MergeComparisonView,
     BackupSettings: class {}, DriveSync: Engine, driveNamespace: async () => 'synthetic-namespace',
@@ -54,7 +56,7 @@ async function frontend({ appClientId = clientId, localClientId = '', connectedB
   panel.onConnected = () => { calls.connected++; panel.engine.api = {}; panel.render(); };
   const ready = panel.restore();
   if (!restoreGate) await ready;
-  return { panel, calls, storage, ready, get, click(id) { get(id).dispatchEvent(new Event('click')); } };
+  return { panel, calls, storage, ready, get, network(onLine) { navigator.onLine = onLine; window.dispatchEvent(new Event(onLine ? 'online' : 'offline')); }, click(id) { get(id).dispatchEvent(new Event('click')); } };
 }
 
 test('clicking the profile while Drive settings restore waits for readiness, then prepares OAuth', async () => {
@@ -123,6 +125,66 @@ test('the production hostname resumes its Worker session without a Google popup'
   assert.equal(app.calls.popups, 0);
   assert.equal(app.get('drive-profile').dataset.state, 'connected');
   assert.deepEqual(redirects, []);
+});
+
+test('a cold offline launch queues a single background session restore, including after a transient failure', async () => {
+  let attempts = 0, release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  class Session {
+    constructor() { this.kind = 'worker'; this.connected = false; }
+    async restore() {
+      attempts++;
+      if (attempts === 1) throw Error('Réseau fictif en cours de rétablissement');
+      await gate; this.connected = true; return true;
+    }
+  }
+  const app = await frontend({ online: false, development: false, origin: 'https://garapp.siniverse.cc', workerClass: Session });
+  const { panel, get, calls, network } = app;
+  panel.engine.state = { binding: { id: 'folder' }, baseline: { hash: 'confirmed' }, auto: true };
+  panel.engine.localChanged = true;
+  panel.render(); app.click('drive-profile');
+  assert.equal(panel.initialized, true); assert.equal(attempts, 0); assert.equal(calls.loads, 0);
+  assert.equal(get('drive-sync').disabled, true);
+  assert.match(get('drive-footer-status').textContent, /attente du réseau/);
+  network(true); await new Promise(setImmediate);
+  assert.equal(attempts, 1); assert.equal(calls.connected, 0);
+  network(false); network(true); panel.wake();
+  assert.equal(attempts, 2); assert.equal(calls.connected, 0);
+  release(); await new Promise(setImmediate);
+  assert.equal(calls.connected, 1); assert.equal(calls.popups, 0);
+  assert.equal(panel.connected(), true);
+});
+
+test('an unresponsive session service does not block the garage, and signed out sessions stay signed out', async () => {
+  let attempts = 0, release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  class Session {
+    constructor() { this.kind = 'worker'; this.connected = false; }
+    async restore() { attempts++; await gate; return false; }
+  }
+  const app = await frontend({ development: false, origin: 'https://garapp.siniverse.cc', workerClass: Session });
+  assert.equal(app.panel.initialized, true);
+  app.click('drive-profile'); assert.equal(app.calls.popups, 0);
+  release(); await new Promise(setImmediate);
+  app.network(false); app.network(true);
+  assert.equal(attempts, 1); assert.equal(app.calls.connected, 0);
+});
+
+test('returning online with a valid token syncs only an enabled, safe garage', async () => {
+  const { panel, network, calls, get } = await connectedFrontend();
+  let syncs = 0;
+  panel.engine.sync = async () => { syncs++; };
+  panel.engine.state.binding = { id: 'folder' };
+  network(false); panel.changed(); panel.wake(); network(true);
+  assert.equal(syncs, 0);
+  panel.engine.state.auto = true;
+  network(false); panel.wake(); assert.equal(syncs, 0);
+  panel.canSync = () => false; network(true); assert.equal(syncs, 0);
+  panel.canSync = () => true; panel.wake(); assert.equal(syncs, 1);
+  network(false); assert.equal(get('drive-sync').disabled, true);
+  network(true); assert.equal(syncs, 2);
+  panel.auth.clearToken();
+  network(false); network(true); assert.equal(syncs, 2); assert.equal(calls.popups, 1);
 });
 
 test('a signed-out Worker needs a click, and an unavailable Worker keeps the manual flow', async () => {
@@ -198,6 +260,15 @@ test('an unconfigured application opens no Google connection and the dev fallbac
   assert.equal(app.get('drive-connect').disabled, false);
   assert.equal(app.get('drive-profile').hidden, false);
   app.click('drive-connect'); assert.equal(app.calls.popups, 1);
+});
+
+test('a preview opened offline clears its offline state even without a configured OAuth client', async () => {
+  const app = await frontend({ online: false, appClientId: '' });
+  assert.match(app.get('drive-status').textContent, /Hors connexion/);
+  app.network(true);
+  assert.doesNotMatch(app.get('drive-status').textContent, /Hors connexion/);
+  assert.equal(app.calls.popups, 0);
+  assert.equal(app.calls.loads, 0);
 });
 
 test('a failed SDK load can be retried without ever opening an unsolicited login popup', async () => {

@@ -20,6 +20,8 @@ export class DrivePanel {
     this.clientId = this.appClientId;
     // Keep legacy Pages and preview builds on their existing manual OAuth flow.
     this.useWorker = !development && location.origin === 'https://garapp.siniverse.cc';
+    this.resumePending = true;
+    this.restoring = false;
     this.workerUnavailable = false;
     this.showDeveloperConfig = development && !validClientId(this.appClientId);
     if (this.showDeveloperConfig) { try { this.clientId = localStorage.getItem(this.configKey) || this.clientId; } catch { /* Optional local override until the app is configured. */ } }
@@ -34,6 +36,7 @@ export class DrivePanel {
     });
     $('drive-profile').addEventListener('click', () => {
       this.openBackups?.();
+      if (!navigator.onLine || this.restoring) return;
       if (!this.initialized) { this.profileConnectRequested = true; return; }
       if (this.connected() || this.auth?.pending || this.engine?.busy) return;
       // OAuth must begin in this click handler. Loading the SDK cannot open a popup.
@@ -59,7 +62,8 @@ export class DrivePanel {
     $('drive-preview-dialog').addEventListener('cancel', (event) => { if (this.engine?.busy) event.preventDefault(); });
     // Only an explicit click opens OAuth; a previously connected browser preloads its SDK.
     window.addEventListener('focus', () => this.wake());
-    window.addEventListener('online', () => this.wake());
+    window.addEventListener('online', () => { this.render(); this.wake(); });
+    window.addEventListener('offline', () => this.render());
     document.addEventListener('visibilitychange', () => this.wake());
     this.render();
   }
@@ -69,28 +73,44 @@ export class DrivePanel {
       getGarage: this.getGarage, canSync: this.canSync, canApply: this.canApply, applyRemote: this.applyRemote, onChange: () => this.render(),
     });
     await this.engine.restore(); this.initialized = true; this.render();
-    const authFailed = this.useWorker && consumeWorkerFailure(location, history);
-    if (this.profileConnectRequested) { this.profileConnectRequested = false; if (!this.useWorker) void this.prepare(); }
-    if (this.useWorker) {
-      let restored = false;
-      try {
-        this.auth = new WorkerDriveAuthorization();
-        restored = await this.auth.restore();
-      } catch {
-        // Until the Worker is available, the existing explicit GIS flow remains usable.
-        this.workerUnavailable = true;
-        this.auth = null;
-        void this.prepare();
-      }
-      this.render();
-      if (restored) await this.onConnected();
-      if (authFailed) { this.problem = 'Connexion Google non terminée.'; this.render(); }
-    } else try { if (validClientId(this.clientId) && localStorage.getItem(this.previousConnectionKey) === '1') void this.prepare(); }
-    catch { /* Browser storage is optional; the profile button still works. */ }
+    if (this.useWorker && consumeWorkerFailure(location, history)) this.problem = 'Connexion Google non terminée.';
     this.poll = setInterval(() => this.wake(), 15000);
+    // Only local settings are awaited by the app. A slow or unreachable
+    // session service must never delay the first render.
+    void this.resumeSession();
+  }
+
+  async resumeSession() {
+    if (!this.resumePending || !navigator.onLine || !this.initialized || this.restoring || this.loading || this.busy() || this.connected()) return;
+    if (!this.useWorker) {
+      this.resumePending = false;
+      let preload = this.profileConnectRequested;
+      try { preload ||= localStorage.getItem(this.previousConnectionKey) === '1'; } catch { /* Manual connection is still available. */ }
+      if (preload) await this.prepare();
+      return;
+    }
+    this.restoring = true; this.render();
+    try {
+      const session = new WorkerDriveAuthorization();
+      const restored = await session.restore();
+      this.resumePending = false;
+      this.workerUnavailable = false;
+      this.auth = session;
+      if (restored) await this.onConnected();
+    } catch {
+      // An online event may precede actual internet access. Retry silently
+      // on wake while retaining the explicit Google sign-in fallback.
+      this.workerUnavailable = true;
+    } finally {
+      this.restoring = false;
+      if (this.workerUnavailable && !this.auth && navigator.onLine) void this.prepare();
+      this.render();
+    }
   }
 
   connect() {
+    if (!navigator.onLine || this.restoring) return;
+    this.resumePending = false;
     if (this.auth?.kind === 'worker') this.auth.connect(location.origin + location.pathname);
     else this.auth?.connect();
   }
@@ -98,14 +118,14 @@ export class DrivePanel {
   connected() { return !!this.engine?.api && (this.auth?.kind === 'worker' ? this.auth.connected : !!this.auth?.token()); }
 
   render() {
-    const engine = this.engine, connected = this.connected(), busy = this.busy();
+    const engine = this.engine, connected = this.connected(), busy = this.busy(), offline = !navigator.onLine;
     $('drive-config').hidden = !this.showDeveloperConfig;
     $('drive-setup-note').hidden = !!this.clientId;
     $('drive-connect').hidden = connected;
-    $('drive-connect').disabled = !this.initialized || !validClientId(this.clientId) || this.loading || !!this.auth?.pending || busy || !this.auth && !this.problem;
+    $('drive-connect').disabled = offline || this.restoring || !this.initialized || !validClientId(this.clientId) || this.loading || !!this.auth?.pending || busy || !this.auth && !this.problem;
     $('drive-connect').textContent = this.auth?.pending ? 'Connexion Google en cours…' : this.loading ? 'Chargement de la connexion Google…' : !this.auth && validClientId(this.clientId) && this.problem ? 'Réessayer le chargement Google' : 'Se connecter à Google Drive';
     $('drive-disconnect').hidden = !connected && !this.auth?.pending;
-    $('drive-disconnect').disabled = busy;
+    $('drive-disconnect').disabled = busy || offline && this.auth?.kind === 'worker';
     $('drive-config-save').disabled = connected || busy || this.loading || !!this.auth?.pending;
     $('drive-client-id').disabled = connected || busy || this.loading || !!this.auth?.pending;
     $('drive-connected').hidden = !connected;
@@ -136,11 +156,11 @@ export class DrivePanel {
     $('drive-last-check').textContent = engine?.state.checkedAt ? `Dernière synchronisation : ${date(engine.state.checkedAt)}.` : '';
     $('drive-auto').checked = engine?.state.auto === true;
     $('drive-auto').disabled = !connected || !engine?.state.binding || busy;
-    for (const id of ['drive-list', 'drive-use', 'drive-create', 'drive-sync', 'drive-seed']) $(id).disabled = !connected || busy || id === 'drive-use' && !$('drive-folders').value || ['drive-sync', 'drive-seed'].includes(id) && !engine?.state.binding;
+    for (const id of ['drive-list', 'drive-use', 'drive-create', 'drive-sync', 'drive-seed']) $(id).disabled = offline || !connected || busy || id === 'drive-use' && !$('drive-folders').value || ['drive-sync', 'drive-seed'].includes(id) && !engine?.state.binding;
     $('drive-seed').hidden = !engine?.state.binding || !!engine.graph.nodes.length || !!engine.state.baseline;
     $('drive-folders').disabled = busy;
-    for (const id of ['drive-keep-local', 'drive-use-remote', 'drive-export-remote']) $(id).disabled = busy || !engine?.preview;
-    $('drive-merge').disabled = busy || !engine?.preview || !this.comparison.complete || !this.comparison.hasDifferences;
+    for (const id of ['drive-keep-local', 'drive-use-remote', 'drive-export-remote']) $(id).disabled = busy || !engine?.preview || offline && id !== 'drive-export-remote';
+    $('drive-merge').disabled = offline || busy || !engine?.preview || !this.comparison.complete || !this.comparison.hasDifferences;
     $('drive-differences').querySelectorAll('select, button').forEach((control) => { control.disabled = busy; });
     $('drive-preview-dialog').querySelectorAll('[data-close]').forEach((button) => { button.disabled = busy; });
     $('drive-preview-error').textContent = engine?.error ?? '';
@@ -148,6 +168,16 @@ export class DrivePanel {
     const footer = $('drive-footer-status');
     footer.hidden = !engine?.state.binding;
     footer.textContent = !connected ? 'Drive déconnecté' : busy ? 'Transfert Drive…' : engine.error ? 'Drive à vérifier' : divergent ? 'Versions Drive à comparer' : engine.localChanged ? 'Drive : modifications à vérifier' : engine.state.auto ? 'Drive : synchronisation active' : 'Drive : synchronisation en pause';
+    const pending = engine?.localChanged && engine.state.auto && engine.state.baseline;
+    if (offline) {
+      footer.textContent = pending ? 'Drive · en attente du réseau' : 'Drive hors connexion';
+      $('drive-status').dataset.error = 'false';
+      $('drive-status').textContent = pending
+        ? 'Modifications en attente. La synchronisation reprendra au retour du réseau si la session Google est valide.'
+        : 'Hors connexion. Le garage reste utilisable sur cet appareil.';
+    } else if (pending && !connected) {
+      footer.textContent = this.restoring ? 'Drive · reconnexion…' : 'Drive · modifications en attente';
+    }
     this.renderVersions();
   }
 
@@ -171,14 +201,14 @@ export class DrivePanel {
     $('drive-history').hidden = !nodes.length;
     const versionsKey = JSON.stringify([visible.map((node) => [node.id, node.wire, node.at, node.counts, heads.has(node.revision)]), toReview.map((node) => node.revision)]);
     if (this.versionsKey === versionsKey) {
-      for (const container of [list, review]) container.querySelectorAll('button').forEach((button) => { button.disabled = this.busy(); });
+      for (const container of [list, review]) container.querySelectorAll('button').forEach((button) => { button.disabled = this.busy() || !navigator.onLine; });
       return;
     }
     this.versionsKey = versionsKey; list.replaceChildren(); review.replaceChildren();
     const appendVersion = (container, node, index, prominent = false) => {
       const row = document.createElement('li');
       const text = document.createElement('span'); text.textContent = `${date(node.at)}${!prominent && heads.has(node.revision) ? ' · actuelle' : ''}\n${summary(node.counts)}`;
-      const button = document.createElement('button'); button.type = 'button'; button.className = prominent ? 'primary-button' : 'ghost-button'; button.textContent = 'Comparer'; button.disabled = this.busy();
+      const button = document.createElement('button'); button.type = 'button'; button.className = prominent ? 'primary-button' : 'ghost-button'; button.textContent = 'Comparer'; button.disabled = this.busy() || !navigator.onLine;
       button.setAttribute('aria-label', `Comparer la sauvegarde du ${date(node.at)} (${index + 1})`);
       button.addEventListener('click', () => { void this.compare(node.revision); });
       row.append(text, button); container.append(row);
@@ -189,6 +219,7 @@ export class DrivePanel {
   }
 
   async prepare() {
+    if (!navigator.onLine || this.restoring) return;
     if (this.auth || this.loading || !this.initialized || !validClientId(this.clientId) || this.useWorker && !this.workerUnavailable) return;
     this.loading = true; this.problem = ''; this.render();
     try {
@@ -229,7 +260,7 @@ export class DrivePanel {
     void this.loadAccount(this.engine.api);
     this.engine.status = 'Google Drive connecté.'; this.render();
     await this.listFolders();
-    if (this.engine.state.binding) {
+    if (this.connected() && navigator.onLine && this.engine.state.binding) {
       if (this.engine.state.auto && this.canSync()) await this.engine.sync(); else await this.engine.refresh();
     }
     this.render();
@@ -279,10 +310,11 @@ export class DrivePanel {
 
   async toggleAuto() {
     await this.engine.setAuto($('drive-auto').checked);
-    if (this.engine.state.auto && this.connected()) await this.engine.sync();
+    if (this.engine.state.auto && navigator.onLine && this.connected()) await this.engine.sync();
   }
 
   wake() {
+    if (this.initialized && this.resumePending && navigator.onLine && document.visibilityState === 'visible') { void this.resumeSession(); return; }
     if (document.visibilityState !== 'visible' || !navigator.onLine || !this.connected() || this.auth?.pending || !this.engine.state.auto || this.engine.busy || this.engine.preview || !this.canSync()) { this.render(); return; }
     void this.engine.sync();
   }

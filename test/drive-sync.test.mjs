@@ -38,9 +38,8 @@ class FakeDrive {
   async download(node) { this.downloads++; const blob = this.files.get(node.id)?.blob; if (!blob) throw new DriveError(404); await this.afterDownload?.(); return blob; }
 }
 
-async function device(api, initial = data()) {
+async function device(api, initial = data(), store = settings()) {
   const model = { garage: initial, canApply: true, safe: true, failCommit: false, commits: 0 };
-  const store = settings();
   const sync = new DriveSync({ namespace, settings: store, development: true, getGarage: () => model.garage,
     canSync: () => model.safe, canApply: () => model.canApply && model.safe,
     async applyRemote(incoming, expected) {
@@ -63,6 +62,29 @@ async function pair() {
   return { api, a, b };
 }
 const edit = (device, notes) => { device.model.garage = { ...device.model.garage, notes }; };
+
+test('offline changes survive a cold restart and upload once, keeping a concurrent remote version', async () => {
+  const { api, a, b } = await pair();
+  await a.sync.setAuto(true);
+  const same = await device(api, structuredClone(a.model.garage), a.store);
+  assert.equal(same.sync.localChanged, false);
+  await same.sync.sync();
+  assert.equal(api.writes, 1);
+  edit(a, 'Modification hors connexion fictive');
+  edit(b, 'Autre appareil fictif');
+  await b.sync.sync();
+  const reopened = await device(null, structuredClone(a.model.garage), a.store);
+  assert.equal(reopened.sync.localChanged, true);
+  assert.equal(reopened.sync.state.auto, true);
+  reopened.sync.api = api;
+  api.failUpload = true; assert.equal(await reopened.sync.sync(), false);
+  assert.equal(reopened.sync.localChanged, true);
+  api.failUpload = false; assert.equal(await reopened.sync.sync(), true);
+  assert.equal(reopened.sync.localChanged, false);
+  assert.equal(reopened.sync.graph.heads.length, 2);
+  assert.deepEqual(reopened.model.garage, a.model.garage);
+  await reopened.sync.sync(); assert.equal(api.writes, 3);
+});
 
 test('Drive JSONs preserve the complete portable fixture, unknown fields, exact decimals and embedded bytes', async () => {
   const snapshot = await makeSnapshot(data(), [], namespace, 'folder-fiction', true);

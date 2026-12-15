@@ -51,7 +51,7 @@ function runtime(scope = 'https://example.test/Garapp/dev/', caches = memoryCach
       const url = new URL(request.url);
       assert.equal(url.origin, new URL(scope).origin);
       assert.equal(url.searchParams.get('garapp-cache'), release);
-      const path = decodeURIComponent(url.pathname.slice(new URL(scope).pathname.length));
+      const path = decodeURIComponent(url.pathname.slice(new URL(scope).pathname.length)) || 'index.html';
       if (!bodies.has(path)) return new Response('Not found', { status: 404 });
       return new Response(state.corrupt === path ? 'Wrong release' : bodies.get(path));
     },
@@ -160,6 +160,22 @@ test('a fully verified install serves the shell and every static asset with the 
   for (const asset of assets) {
     const response = await app.fetch(asset.path);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), bodies.get(asset.path));
+  }
+});
+
+test('root and subdirectory installs fetch the canonical start page and verify its bytes', async () => {
+  for (const scope of ['https://example.test/', 'https://example.test/Garapp/dev/']) {
+    const app = runtime(scope);
+    app.state.corrupt = 'index.html';
+    await assert.rejects(app.lifecycle('install'), /version attendue/);
+    assert.ok(app.state.fetches.includes(scope + '?garapp-cache=' + release));
+    assert.ok(!app.state.fetches.some((url) => url.includes('/index.html')));
+    app.state.corrupt = null;
+    await app.lifecycle('install');
+    app.state.offline = true;
+    for (const path of ['./', 'index.html?alerts=1']) {
+      assert.equal(await (await app.fetch(path, { navigate: true })).text(), bodies.get('index.html').toString());
+    }
   }
 });
 

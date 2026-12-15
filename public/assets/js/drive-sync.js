@@ -29,6 +29,14 @@ export class DriveSync {
         this.state = { binding: { id: value.binding.id, name: String(value.binding.name ?? 'Garage') }, auto: value.auto === true };
         if (value.baseline && /^[a-f0-9]{64}$/.test(value.baseline.hash) && Array.isArray(value.baseline.heads) && value.baseline.heads.length && value.baseline.heads.every((node) => typeof node.id === 'string' && typeof node.revision === 'string')) this.state.baseline = value.baseline;
         this.state.checkedAt = typeof value.checkedAt === 'string' ? value.checkedAt : null;
+        // The last confirmed content is already persisted. Recompute pending
+        // edits after a cold launch, without a second copy of the garage.
+        if (this.state.baseline) {
+          const garage = this.getGarage();
+          const baseline = this.state.baseline;
+          const hash = await this.hash(garage);
+          if (garage === this.getGarage() && baseline === this.state.baseline) this.localChanged = hash !== baseline.hash;
+        }
       }
     } catch { this.notice = 'Le lien Drive n’a pas pu être relu. Sélectionner le dossier pour le retrouver.'; }
     this.onChange();

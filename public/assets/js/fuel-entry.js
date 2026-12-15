@@ -8,6 +8,26 @@ export function fuelUnitPrice(record) {
   return Number.isFinite(price) ? price : null;
 }
 
+/** Advisory checks on a receipt, independent of optional trip readings. */
+export function receiptReview(vehicle, draft) {
+  const litres = Number(draft.fuel.litres);
+  if (!(litres > 0) || draft.status === 'planned') return [];
+  const messages = [];
+  if (Number(vehicle.fuelTankCapacity) > 0 && litres > Number(vehicle.fuelTankCapacity)) {
+    messages.push('La quantité ajoutée dépasse la capacité théorique. Vérifiez le volume et la capacité du réservoir.');
+  }
+  const price = fuelUnitPrice(draft);
+  if (price > 0 && draft.date) {
+    const history = vehicle.records.filter((row) => row.type === 'fuel' && row.id !== draft.id && row.status !== 'planned'
+      && row.date && row.date <= draft.date && Date.parse(draft.date) - Date.parse(row.date) <= 365 * 86400000);
+    const recent = history.sort((a, b) => b.date.localeCompare(a.date)).map(fuelUnitPrice).filter((value) => value > 0).slice(0, 5).sort((a, b) => a - b);
+    if (recent.length >= 2 && (price > 3 * recent.at(-1) || price < recent[0] / 3)) {
+      messages.push(`${price.toLocaleString('fr-FR', { maximumFractionDigits: 3 })} €/L s’écarte fortement des derniers achats. Vérifiez les virgules des litres et du montant payé.`);
+    }
+  }
+  return messages;
+}
+
 export function updateFuelEntry(original, values) {
   let litres;
   try { litres = amountInput(values.litres); }
