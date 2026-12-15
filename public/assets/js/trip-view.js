@@ -2,14 +2,36 @@ import { amountInput } from './amounts.js';
 import { fuelPeriods } from './fuel-statistics.js';
 import { receiptReview } from './fuel-entry.js';
 import { CHOICES, TRIP_FIELDS, TRIP_PERIODS, readTrip } from './trip-computer.js';
-import { escapeHtml as esc, formatDate, formatNumber } from './ui-format.js';
+import { escapeHtml as esc, formatDate, formatMileage, formatNumber } from './ui-format.js';
 
 const shown = (value, unit) => value == null ? '—' : `${formatNumber(value)} ${unit}`;
 const captions = { consumption: 'Calcul', distance: 'Compteur', consumed: 'Station' };
-const originLabel = (trip, key) => trip.sources[key] === 'station' ? 'Station et compteur' : trip.sources[key] === 'reference' ? captions[key] : 'Bord';
+const stationLabel = (trip) => trip.reference.distance == null ? 'Station et distance de bord' : 'Station et compteur';
+const estimatedRate = (trip) => trip.estimated && trip.sources.consumption === 'reference';
+function originLabel(trip, key) {
+  if (trip.sources[key] === 'station') return stationLabel(trip);
+  if (trip.sources[key] === 'estimate' || key === 'consumption' && estimatedRate(trip)) return 'Estimation';
+  return trip.sources[key] === 'reference' ? captions[key] : 'Bord';
+}
 const fieldName = (key) => 'trip' + key[0].toUpperCase() + key.slice(1);
 const field = (form, key) => form.elements.namedItem(fieldName(key));
 const dateText = (date) => formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' });
+
+const estimateMethod = (estimate) => estimate.source === 'dashboard' ? 'distance de bord' : 'interpolation entre relevés';
+const approximateKm = (value) => '≈ ' + formatMileage(Math.round(value));
+
+export function recordMileage(record, periods) {
+  const estimate = periods?.estimates.get(record.id);
+  if (record.odometer != null || !estimate) return formatMileage(record.odometer);
+  return `${approximateKm(estimate.value)} · estimé (${estimateMethod(estimate)})`;
+}
+
+function estimateInfo(trip, includeEnd = true) {
+  return [[trip.start, trip.startEstimate], [trip.end, includeEnd && trip.endEstimate]]
+    .filter(([, estimate]) => estimate)
+    .map(([date, estimate]) => `Compteur estimé au ${dateText(date)} · ${approximateKm(estimate.value)} (${estimateMethod(estimate)})`)
+    .join(' · ');
+}
 
 export function tripPeriodLabel(trip) {
   const period = trip.record.tripComputer.period;
@@ -27,7 +49,6 @@ function warningsMarkup(trip) {
 function tripInfo(trip) {
   const details = [];
   if (trip.startKm != null && trip.endKm != null) details.push(`Compteur de ${formatNumber(trip.startKm)} à ${formatNumber(trip.endKm)} km`);
-  if (trip.estimated) details.push('Distance estimée entre relevés datés');
   if (trip.series) details.push(trip.series);
   if (trip.selected.distance == null && trip.impliedDistance != null) details.push(`Distance déduite des litres et de la moyenne ≈ ${shown(trip.impliedDistance, 'km')}`);
   if (trip.selected.consumed == null && trip.impliedLitres != null) details.push(`Volume déduit de la distance et de la moyenne ≈ ${shown(trip.impliedLitres, 'L')}`);
@@ -42,7 +63,7 @@ function tripInfo(trip) {
 export function tripBadge(trip) {
   if (!trip) return '';
   const value = trip.selected.consumption;
-  return `<span class="trip-badge">${esc(TRIP_PERIODS[trip.record.tripComputer.period])}${value == null ? '' : ' · ' + shown(value, 'L/100 km')}</span>${trip.warnings.length ? '<span class="trip-flag">⚠ À vérifier</span>' : ''}`;
+  return `<span class="trip-badge">${esc(TRIP_PERIODS[trip.record.tripComputer.period])}${value == null ? '' : ' · ' + (estimatedRate(trip) ? '≈ ' : '') + shown(value, 'L/100 km')}</span>${trip.warnings.length ? '<span class="trip-flag">⚠ À vérifier</span>' : ''}`;
 }
 
 export function tripDetail(trip) {
@@ -54,12 +75,14 @@ export function tripDetail(trip) {
     const reference = trip.reference[key];
     const other = [];
     if (!board && trip.board[key] != null) other.push('Bord · ' + shown(trip.board[key], unit));
-    if (reference != null && (board || chosen !== reference)) other.push((key === 'consumption' ? 'Station et compteur' : captions[key]) + ' · ' + shown(reference, unit));
-    if (key === 'consumption' && trip.calculated != null && chosen !== trip.calculated && reference !== trip.calculated) other.push('Calcul sur les valeurs retenues · ' + shown(trip.calculated, unit));
-    return `<div><dt>${label}</dt><dd>${shown(chosen, unit)} <small>${originLabel(trip, key)}</small>${other.map((line) => `<small>${line}</small>`).join('')}</dd></div>`;
+    if (reference != null && (board || chosen !== reference)) other.push((key === 'consumption' ? stationLabel(trip) : captions[key]) + ' · ' + shown(reference, unit));
+    if (key === 'consumption' && trip.calculated != null && chosen !== trip.calculated && reference !== trip.calculated) other.push((trip.estimated ? 'Estimation · ≈ ' : 'Calcul sur les valeurs retenues · ') + shown(trip.calculated, unit));
+    const origin = originLabel(trip, key);
+    const displayed = key === 'distance' && trip.estimated ? approximateKm(chosen) : (key === 'consumption' && estimatedRate(trip) ? '≈ ' : '') + shown(chosen, unit);
+    return `<div><dt>${label}</dt><dd>${displayed} <small>${origin}</small>${other.map((line) => `<small>${line}</small>`).join('')}</dd></div>`;
   }).join('');
   return `<section class="trip-detail"><h3>Ordinateur de bord</h3><p>${esc(tripPeriodLabel(trip))}</p><dl class="detail-facts">${rows}</dl>
-    <p>${esc(tripInfo(trip))}</p>${warningsMarkup(trip)}</section>`;
+    <p>${esc([estimateInfo(trip), tripInfo(trip)].filter(Boolean).join(' · '))}</p>${warningsMarkup(trip)}</section>`;
 }
 
 export function tripHistoryMarkup(trips) {
@@ -68,7 +91,8 @@ export function tripHistoryMarkup(trips) {
     const cells = Object.entries(TRIP_FIELDS).map(([key]) => {
       const value = CHOICES.includes(key) ? trip.selected[key] : trip.board[key];
       const origin = originLabel(trip, key);
-      return `<td>${value == null ? '—' : `${formatNumber(value)}<span class="stats-table-note">${origin}</span>`}</td>`;
+      const displayed = key === 'distance' && trip.estimated ? Math.round(value) : value;
+      return `<td>${value == null ? '—' : `${origin === 'Estimation' ? '≈ ' : ''}${formatNumber(displayed)}<span class="stats-table-note">${origin}</span>`}</td>`;
     }).join('');
     return `<tr><th scope="row"><button type="button" class="text-button" data-record="${esc(trip.record.id)}">${esc(tripPeriodLabel(trip))}</button>
       ${trip.warnings.length ? '<span class="trip-flag">⚠ À vérifier</span>' : ''}</th>${cells}</tr>`;
@@ -83,7 +107,8 @@ function editorMarkup() {
     const input = `<label>${label} (${unit})<input name="${fieldName(key)}" inputmode="decimal" placeholder="Facultatif" autocomplete="off"></label>`;
     if (!CHOICES.includes(key)) return input;
     return `<div class="trip-row full-width">${input}
-      <label>Valeur retenue<select aria-label="${label} · valeur retenue" name="${fieldName(key)}Source"><option value="reference">${captions[key]}</option><option value="dashboard">Bord</option>${key === 'consumption' ? '<option value="station">Station et compteur</option>' : ''}</select></label>
+      <label>Valeur retenue<select aria-label="${label} · valeur retenue" name="${fieldName(key)}Source"><option value="reference">${captions[key]}</option><option value="dashboard">Bord</option>${key === 'consumption' ? '<option value="station">Station et compteur</option>' : ''}${key === 'distance' ? '<option value="interpolation">Interpolation</option>' : ''}</select></label>
+      ${key === 'distance' ? '<span class="trip-estimate full-width" data-trip-estimate hidden></span>' : ''}
       <span class="trip-delta" data-trip-delta="${key}" hidden></span></div>`;
   }).join('');
   return `<summary>Ordinateur de bord <span>Facultatif</span></summary>
@@ -94,6 +119,7 @@ function editorMarkup() {
       <p class="trip-scope full-width" data-trip-scope></p>
       <details class="trip-help full-width"><summary>Comment choisir les valeurs ?</summary>
         <p>Le calcul utilise les litres et la distance retenus. Vous pouvez choisir la moyenne de bord ou conserver celle de la station et du compteur. Un écart ne bloque jamais la saisie.</p>
+        <p>En mode automatique, Garapp utilise les compteurs saisis aux deux pleins, puis la distance de bord si un compteur manque. Choisissez « Bord » pour conserver cette distance même après avoir complété les compteurs. Les estimations par date servent en dernier recours. Elles ne déclenchent pas d’alerte.</p>
         <p>Pour comparer une journée ou une semaine à un plein, indiquez le compteur de départ au moment de la remise à zéro. Le départ et l’arrivée doivent correspondre à des pleins complets.</p>
         <p>Seuils de comparaison · 5 % et 2 km pour la distance, 10 % et 0,5 L pour le volume, 10 % et 0,2 L/100 km pour la moyenne. Les ajouts partiels sont inclus entre deux pleins complets.</p>
       </details>
@@ -107,6 +133,8 @@ export function mountTripEditor(form, getVehicle) {
   const fuel = form.id === 'fuel-form';
   panel.innerHTML = editorMarkup();
   const feedback = panel.querySelector('.trip-feedback');
+  const estimate = panel.querySelector('[data-trip-estimate]');
+  const fuelEstimate = form.querySelector('[data-fuel-estimate]');
   let original;
   function reviewReceipt() {
     if (!fuel) return;
@@ -126,7 +154,10 @@ export function mountTripEditor(form, getVehicle) {
     return readTrip(values, original?.tripComputer);
   }
   function preview() {
+    if (fuelEstimate) fuelEstimate.hidden = true;
+    estimate.hidden = true;
     if (panel.hidden) return;
+    if (!panel.open && (!fuel || form.elements.odometer.value || !original)) return;
     const period = field(form, 'period').value;
     field(form, 'startDate').parentElement.hidden = period !== 'custom';
     field(form, 'startOdometer').parentElement.hidden = period === 'tank';
@@ -146,7 +177,15 @@ export function mountTripEditor(form, getVehicle) {
         record.fuel = { fullTank: full === 'true', litres: Number(litres) > 0 ? litres : null };
       }
       const records = vehicle.records.filter((one) => one.id !== record.id).concat(record);
-      const trip = fuelPeriods({ ...vehicle, records }).trips.get(record.id);
+      const periods = fuelPeriods({ ...vehicle, records });
+      if (fuelEstimate && periods.estimates.has(record.id)) {
+        fuelEstimate.textContent = 'Compteur · ' + recordMileage(record, periods);
+        fuelEstimate.hidden = false;
+      }
+      if (!panel.open) return;
+      const trip = periods.trips.get(record.id);
+      estimate.textContent = estimateInfo(trip, !fuelEstimate);
+      estimate.hidden = !estimate.textContent;
       const info = tripInfo(trip);
       const note = trip.match ? 'Les choix s’appliquent à ce cycle de plein à plein.' : 'Ce relevé reste séparé de la moyenne des pleins.';
       const boundary = period === 'day' ? 'Départ au compteur de la veille ou à la remise à zéro indiquée.' : period === 'week' ? 'Départ au compteur d’il y a sept jours ou à la remise à zéro indiquée.' : period === 'custom' ? 'Fin à la date de la fiche.' : !trip.start ? 'Aucun plein complet précédent identifié.' : '';
@@ -159,9 +198,19 @@ export function mountTripEditor(form, getVehicle) {
         select.options[0].textContent = calculated == null && fromBoard != null ? `Auto · ${shown(fromBoard, unit)}` : `${captions[key]} · ${shown(calculated, unit)}`;
         select.options[1].textContent = `Bord · ${shown(fromBoard, unit)}`;
         select.options[1].disabled = fromBoard == null;
+        if (key === 'distance') {
+          if (calculated == null) {
+            select.options[0].textContent = fromBoard != null ? `Auto · Bord · ${shown(fromBoard, unit)}`
+              : trip.estimated ? `Estimation · ${approximateKm(trip.selected.distance)}` : 'Distance inconnue';
+          }
+          const option = select.options[2];
+          option.disabled = option.hidden = trip.interpolatedDistance == null || fromBoard == null;
+          option.textContent = option.hidden ? 'Interpolation' : `Interpolation · ${approximateKm(trip.interpolatedDistance)}`;
+        }
         const independent = key === 'consumption' && trip.reference.consumption != null && trip.reference.consumption !== calculated;
         if (key === 'consumption') {
-          select.options[2].textContent = `Station + compteur · ${shown(trip.reference.consumption, unit)}`;
+          if (trip.estimated && calculated != null) select.options[0].textContent = `Estimation · ≈ ${shown(calculated, unit)}`;
+          select.options[2].textContent = `${trip.reference.distance == null ? 'Station + bord' : 'Station + compteur'} · ${shown(trip.reference.consumption, unit)}`;
           select.options[2].hidden = !independent && select.value !== 'station';
           select.options[2].disabled = trip.reference.consumption == null;
         }
@@ -171,7 +220,8 @@ export function mountTripEditor(form, getVehicle) {
         const description = panel.querySelector(`[data-trip-delta="${key}"]`);
         description.hidden = !delta;
         description.classList.toggle('trip-flag', trip.warnings.some(({ code }) => code === key));
-        description.textContent = delta ? `Bord − ${key === 'distance' ? 'compteur' : key === 'consumed' ? 'station' : 'station et compteur'} · ${delta.delta > 0 ? '+' : ''}${shown(delta.delta, unit)}${delta.percent == null ? '' : ` (${formatNumber(+delta.percent.toFixed(1))} %)`}` : '';
+        const compared = key === 'distance' ? 'compteur' : key === 'consumed' ? 'station' : stationLabel(trip).toLowerCase();
+        description.textContent = delta ? `Bord − ${compared} · ${delta.delta > 0 ? '+' : ''}${shown(delta.delta, unit)}${delta.percent == null ? '' : ` (${formatNumber(+delta.percent.toFixed(1))} %)`}` : '';
       }
       feedback.innerHTML = (info ? `<p>${esc(info)}</p>` : '') + warningsMarkup(fuel ? { ...trip, warnings: trip.warnings.filter(({ code }) => code !== 'capacity') } : trip);
     } catch (error) {
@@ -192,6 +242,7 @@ export function mountTripEditor(form, getVehicle) {
     panel.querySelector('.trip-help').open = false;
     for (const key of Object.keys(TRIP_FIELDS)) field(form, key).value = data?.[key]?.replace('.', ',') ?? '';
     for (const key of CHOICES) field(form, key + 'Source').value = data?.[key + 'Source'] ?? 'reference';
+    if (data?.preferInterpolation) field(form, 'distanceSource').value = 'interpolation';
     field(form, 'period').value = data?.period ?? (fuel ? 'tank' : 'day');
     field(form, 'startDate').value = data?.startDate ?? '';
     field(form, 'startOdometer').value = data?.startOdometer ?? '';
@@ -200,12 +251,12 @@ export function mountTripEditor(form, getVehicle) {
   }
   function refresh() {
     panel.hidden = !fuel && !['reading', 'fuel'].includes(form.elements.type.value) && !original?.tripComputer;
-    if (panel.open) preview();
+    preview();
   }
   panel.addEventListener('toggle', () => { if (panel.open) preview(); });
   form.addEventListener('input', ({ target }) => {
     if (['date', 'litres', 'totalAmount', 'status'].includes(target.name)) reviewReceipt();
-    if (panel.open && (panel.contains(target) || ['date', 'odometer', 'litres', 'fullTank', 'fuelLitres', 'fuelFullTank', 'status'].includes(target.name))) preview();
+    if (panel.contains(target) || ['date', 'odometer', 'litres', 'fullTank', 'fuelLitres', 'fuelFullTank', 'status'].includes(target.name)) preview();
   });
   return { reset, refresh, apply(record) {
     if (!panel.hidden) {

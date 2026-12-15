@@ -268,7 +268,8 @@ la période, les mesures et leurs sources forment un seul choix.
 | `startDate` | Date ISO obligatoire pour `custom`, sinon `null` |
 | `startOdometer` | Compteur de départ facultatif en km entiers ou `null` |
 | `consumption`, `distance`, `consumed`, `speed`, `coasting` | Chaînes décimales non négatives respectivement en L/100 km, km, L, km/h et km sans consommation. Une valeur inconnue reste `null` |
-| `distanceSource`, `consumedSource`, `consumptionSource` | `reference` pour le calcul par défaut, `dashboard` pour la mesure de bord. `consumptionSource` accepte également `station` pour conserver le rapport des litres ajoutés au compteur indépendamment des deux autres choix |
+| `distanceSource`, `consumedSource`, `consumptionSource` | `reference` pour le calcul automatique, `dashboard` pour la mesure de bord. `consumptionSource` accepte aussi `station` pour conserver le rapport des litres ajoutés à la distance mesurée au compteur ou, à défaut, à celle du tableau de bord |
+| `preferInterpolation` | Booléen facultatif. Seul un choix explicite de la distance interpolée ajoute `true`. Il ne s’applique que si un compteur manque et que l’interpolation est possible |
 
 Les contrôles, écarts, valeurs déduites et cumuls sont recalculés à la lecture.
 Les préférences ne réécrivent ni les compteurs d’origine ni les achats.
@@ -332,12 +333,14 @@ estimations : elles supposent que chaque achat a été enregistré, un réservoi
 homogène, et une consommation constante par kilomètre entre les pleins complets.
 
 Si les deux pleins portent leur compteur, la distance du cycle est leur différence.
-Sinon, le compteur manquant est interpolé entre les relevés datés valides les plus
-proches qui l'encadrent, proportionnellement au temps écoulé. Les relevés peuvent
-provenir de la fiche véhicule ou d'autres fiches actives. Un encadrement manquant ou
-contradictoire empêche le calcul ; aucune extrapolation n'est faite. Cette estimation
-reste un résultat de lecture, sans ajout de compteur au JSON. L'interface signale
-les agrégats concernés avec **≈** et une couleur orange.
+Sinon, la distance de bord qui couvre ce cycle est prioritaire. À partir d’un
+seul compteur réel, Garapp peut retrouver le compteur manquant par addition
+ou soustraction. Cette estimation sert aussi aux cycles voisins qui partagent
+ce plein. Elle ne sert jamais à déduire un second compteur ni à vérifier la
+mesure de bord dont elle provient. Si la distance reste inconnue, Garapp peut
+interpoler entre des relevés datés valides, sans extrapolation temporelle.
+Ces estimations restent des résultats de lecture, sans ajout de compteur au
+JSON. Les agrégats qui dépendent d’une distance estimée sont signalés par **≈**.
 
 Le prix moyen mensuel au litre est la somme des montants complets connus divisée par
 la somme des litres des mêmes achats. Les montants inconnus ou négatifs et les achats

@@ -29,6 +29,146 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
 const board = { distance: '600', consumed: '48', consumption: '8', coasting: '60', speed: '60' };
 const override = { consumptionSource: 'dashboard', distanceSource: 'dashboard', consumedSource: 'dashboard' };
 
+// Synthetic history with a long drive just before an intermediate reading.
+const noStart = fill('m', '2026-01-04', null, '20');
+const service = reading('r', '2026-01-05', 1800);
+const closure = fill('b', '2026-01-09', 2000, '30');
+const tripValues = { distance: '800', consumption: '3,8', coasting: '520', distanceSource: 'reference' };
+const history = (values = tripValues) => [first, noStart, service, withTrip(values, closure)];
+
+test('a matching trip outranks interpolation and reconstructs the earlier counter without editing it', () => {
+  const vehicle = car(history()), before = structuredClone(vehicle);
+  const { trips, estimates, readings, issues } = fuelPeriods(vehicle, date);
+  const trip = trips.get('b');
+  assert.equal(estimates.get('m').value, 1200);
+  assert.equal(estimates.get('m').source, 'dashboard');
+  assert.equal(trip.startKm, null);
+  assert.equal(trip.reference.distance, null);
+  assert.equal(trip.deltas.distance, undefined);
+  assert.equal(trip.interpolatedDistance, 400);
+  assert.equal(trip.sources.distance, 'dashboard');
+  assert.equal(trip.selected.distance, 800);
+  assert.equal(trip.selected.consumption, 3.75);
+  near(trip.deltas.consumption.delta, .05);
+  assert.deepEqual(codes(trip), []);
+  assert.deepEqual(issues, []);
+  assert.equal(readings.some(group => group.date === noStart.date), false);
+  const earlier = recordsMarkup([vehicle.records[1]], vehicle);
+  assert.match(earlier, /≈ 1\s200 km · estimé \(distance de bord\)/);
+  assert.doesNotMatch(earlier, /Kilométrage inconnu/);
+  assert.doesNotMatch(recordsMarkup(vehicle.records, vehicle), /À vérifier|7,5 L/);
+  assert.match(tripDetail(trip), /Compteur estimé.*1\s200 km.*distance de bord/);
+  const stats = fuelStatistics(vehicle, { date });
+  assert.deepEqual(stats.cycles.map(item => item.distance), [200, 800]);
+  assert.equal(stats.consumption, 5);
+  assert.equal(stats.estimatedCycles, 1);
+  assert.equal(stats.dashboardCycles, 1);
+  assert.equal(graphData(vehicle, { date }).series.consumption.points[0].values[0], 5);
+  assert.deepEqual(vehicle, before);
+  vehicle.records[1].odometer = 1500;
+  const exact = fuelPeriods(vehicle, date);
+  assert.equal(exact.estimates.size, 0);
+  assert.equal(exact.trips.get('b').selected.distance, 500);
+  assert.deepEqual(codes(exact.trips.get('b')), ['consumption', 'distance', 'coasting']);
+});
+
+test('deductions work in either direction without brackets and never cascade through missing counters', () => {
+  const b = withTrip({ distance: '500,5' }, { ...end, odometer: null });
+  const c = withTrip({ distance: '100' }, fill('c', '2026-01-09', null, '10'));
+  const forward = fuelPeriods(car([first, b, c]), date);
+  assert.equal(forward.estimates.get('b').value, 1500.5);
+  assert.equal(forward.estimates.has('c'), false);
+  assert.deepEqual(forward.cycles.map(item => item.distance), [500.5, 100]);
+  assert.deepEqual(forward.issues, []);
+  const back = fuelPeriods(car([noStart, withTrip({ distance: '800' }, closure)]), date);
+  assert.equal(back.estimates.get('m').value, 1200);
+  assert.equal(back.trips.get('b').reference.distance, null);
+  assert.deepEqual(back.issues, []);
+  assert.equal(fuelPeriods(car([noStart, b]), date).estimates.size, 0);
+});
+
+test('a deliberate interpolation survives backup but cannot manufacture warnings or replace a real reading', async () => {
+  const source = garage(history({ ...tripValues, distanceSource: 'interpolation' }));
+  const restored = await readBackupFile(backupBlob(source));
+  assert.deepEqual(restored.garage, source);
+  const vehicle = restored.garage.vehicles[0];
+  const periods = fuelPeriods(vehicle, date), trip = periods.trips.get('b');
+  assert.equal(trip.selected.distance, 400);
+  assert.equal(trip.selected.consumption, 7.5);
+  assert.equal(trip.reference.consumption, 3.75);
+  assert.equal(trip.estimated, true);
+  assert.equal(periods.estimates.get('m').source, 'interpolation');
+  assert.deepEqual(codes(trip), []);
+  assert.match(tripDetail(trip), /Estimation/);
+  assert.match(recordsMarkup(vehicle.records, vehicle), /≈ 7,5 L/);
+  vehicle.records[1].odometer = 1300;
+  assert.equal(fuelPeriods(vehicle, date).trips.get('b').selected.distance, 700);
+  assert.throws(() => garage([first, { ...end, tripComputer: { period: 'tank', preferInterpolation: 'yes' } }]));
+});
+
+test('the last resort is labelled and excluded from distance, speed, coasting and consumption alerts', () => {
+  const trip = check(history({ consumption: '3,8', coasting: '520' }));
+  assert.equal(trip.sources.distance, 'estimate');
+  assert.equal(trip.selected.distance, 400);
+  assert.equal(trip.reference.consumption, null);
+  assert.deepEqual(trip.deltas, {});
+  assert.deepEqual(codes(trip), []);
+  assert.deepEqual(codes(check(history({ speed: '0' }))), []);
+  assert.deepEqual(codes(check(history({ consumption: '3,8', speed: '0' }))), ['speed']);
+  const real = check(history({ distance: '800', consumed: '40', consumption: '12' }));
+  assert.deepEqual(codes(real), ['consumption', 'consumed', 'ratio']);
+  assert.equal(real.deltas.distance, undefined);
+});
+
+test('only unambiguous cycles with compatible periods and a plausible counter support deductions', () => {
+  const estimate = records => fuelPeriods(car(records), date).estimates.get('m');
+  const link = (values, record = closure) => withTrip({ distance: '800', ...values }, record);
+  for (const entries of [
+    [noStart, link({ period: 'day' }, { ...closure, date: '2026-01-05' })],
+    [noStart, link({ period: 'week' }, { ...closure, date: '2026-01-11' })],
+    [noStart, link({ period: 'custom', startDate: '2026-01-03' })],
+    [noStart, link({}, { ...closure, status: 'planned' })],
+    [noStart, link({}, { ...closure, fuel: { ...closure.fuel, fullTank: false } })],
+    [noStart, link({}, { ...closure, date: '2026-05-01' })],
+    [noStart, link({ distance: '0' })], [noStart, link({ distance: '3000' })],
+    [noStart, link({}), fill('dup', noStart.date, null, '10')],
+    [noStart, link({}), { ...first, date: null }],
+  ]) assert.equal(estimate(entries), undefined);
+  assert.equal(estimate([noStart, link({ period: 'custom', startDate: noStart.date })]).value, 1200);
+  const conflict = check([noStart, reading('r', '2026-01-05', 1100), link({})]);
+  assert.ok(codes(conflict).includes('counterConflict'));
+  assert.equal(conflict.startEstimate, undefined);
+  const both = [first, link({ distance: '100' }, noStart), link({})];
+  assert.notEqual(estimate(both)?.source, 'dashboard');
+  assert.ok(codes(check(both)).includes('counterConflict'));
+  const consistent = [first, link({ distance: '200' }, noStart), link({})];
+  assert.equal(estimate(consistent).value, 1200);
+  const rounded = [first, link({ distance: '200.3' }, noStart), link({})];
+  assert.equal(estimate(rounded).source, 'dashboard');
+  assert.deepEqual(codes(check(rounded)), []);
+  const reversed = [first, link({ distance: '700' }, noStart), fill('other', '2026-01-05', null, '10'), link({})];
+  assert.notEqual(estimate(reversed)?.source, 'dashboard');
+  assert.ok(codes(check(reversed)).includes('counterConflict'));
+});
+
+test('a deduction supports partial fill costs and disappears when its source is removed', () => {
+  const partial = fill('p', '2026-01-06', 1600, '10', false);
+  const entries = [noStart, partial, withTrip({ distance: '800', consumption: '5' }, closure)];
+  const source = garage(entries);
+  const data = fuelStatistics(source.vehicles[0], { date });
+  assert.equal(data.cycleDistance, 800);
+  assert.equal(data.consumption, 5);
+  assert.equal(data.cycles[0].litres, '40');
+  // 20 L at 3 per litre, then 20 L at the new blend of (30 × 3 + 10 × 6) / 40.
+  near(data.estimatedCostPerKm, (60 + 75) / 800);
+  const trashed = moveRecordToTrash(source, 'auto', 'b', '2026-03-05T00:00:00.000Z');
+  assert.equal(fuelPeriods(trashed.vehicles[0], date).estimates.size, 0);
+  const restored = restoreTrashedRecord(trashed, 'auto', 'b');
+  assert.equal(fuelPeriods(restored.vehicles[0], date).estimates.get('m').value, 1200);
+  restored.vehicles[0].records.find(item => item.id === 'b').tripComputer = readTrip({ period: 'day', distance: '800' });
+  assert.equal(fuelPeriods(restored.vehicles[0], date).estimates.size, 0);
+});
+
 test('all fields are optional, locale decimals retain precision, zero is distinct from absence', () => {
   assert.equal(readTrip({ period: 'custom' }), undefined);
   const trip = readTrip({ period: 'day', consumption: '5,120000000000000001', coasting: '0' });
