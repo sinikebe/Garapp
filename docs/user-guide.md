@@ -234,8 +234,11 @@ mesures calculées sur l’historique. Les dépenses conservent le périmètre c
 au-dessus du graphique. Les indicateurs mensuels sont placés en fin de mois.
 Les fiches prévues, futures, sans date ou à la corbeille restent exclues.
 
-Une opération avec un compteur connu apparaît par un losange sur la piste du
-compteur. Le bandeau inférieur affiche aussi les opérations sans compteur, à
+Une opération avec un compteur saisi ou estimé apparaît par un losange sur la
+piste du compteur. Un losange en pointillé indique un compteur estimé à partir
+de la distance de bord du plein suivant. Sélectionnez sa date pour consulter
+les deux pleins. La courbe et les colonnes qui utilisent cette estimation sont
+signalées en pointillé. Le bandeau inférieur affiche aussi les opérations sans compteur, à
 leur date réelle. Un repère unique ouvre la fiche ; un groupe chiffré donne
 accès aux opérations du même jour. Le sélecteur **Valeurs et opérations à consulter**
 permet aussi la consultation au clavier, avec les valeurs exactes et les sources.
@@ -326,12 +329,13 @@ sans créer un achat de carburant. La date de la fiche marque la fin du relevé.
 Renseignez librement la moyenne en L/100 km, les kilomètres parcourus, le total
 consommé en litres, la vitesse moyenne et les kilomètres sans consommation.
 Choisissez séparément les valeurs à retenir pour la distance, le volume et la
-moyenne. Par défaut, le calcul divise les litres ajoutés par la distance au
-compteur puis multiplie par 100. Il suit les sources choisies pour le volume
-et la distance. La moyenne de bord et celle issue des seuls tickets et compteurs
-restent sélectionnables. Une valeur de bord disponible peut aussi combler une
-mesure manquante. Les tickets, le prix d’achat, le stock et le compteur du
-véhicule restent inchangés.
+moyenne. Le calcul divise le volume retenu par la distance retenue puis
+multiplie par 100. Par défaut, Garapp utilise les litres de la station et
+l’écart entre les deux compteurs saisis. Si un compteur manque, la distance
+de bord de la même période prend le relais. Une interpolation par date reste
+sélectionnable quand les relevés le permettent. Le choix **Bord** conserve la
+priorité du tableau de bord même après la saisie des compteurs manquants.
+Les tickets, le prix d’achat et le compteur du véhicule restent inchangés.
 
 Un écart important apparaît en orange avec du texte explicatif. Les deux
 seuils doivent être atteints pour chaque comparaison.
@@ -347,6 +351,12 @@ sans consommation, la durée de conduite impliquée par la vitesse, les dates,
 les compteurs, les doublons potentiels et la capacité théorique. Un prix au
 litre très inhabituel par rapport aux derniers achats invite à vérifier les
 virgules. Les avertissements laissent le choix de la valeur à retenir.
+Garapp ne compare jamais la distance de bord à une estimation. Si un compteur
+manque, la moyenne de bord reste comparable au volume de la station rapporté
+à la distance de bord. Une interpolation ne déclenche pas d’alerte d’écart.
+Si une interpolation choisie change sensiblement le cumul des kilomètres,
+le détail du trajet et les statistiques précisent le total retenu et la
+distance observée. Le choix reste modifiable.
 
 **Statistiques → Relevés de bord** conserve chaque période séparément.
 Ouvrez une ligne pour consulter le détail et les deux sources. Plusieurs
@@ -361,11 +371,29 @@ dans une semaine de conduite ne se retrouve pas comptée deux fois.
   partiels inclus, jusqu'au plein complet suivant, divisés par la distance du cycle,
   puis multipliés par 100. Le volume du plein initial ne fait pas partie du cycle.
   La moyenne est pondérée par les distances et suppose que tous les ajouts sont saisis.
-- **Distance estimée** : si le compteur d'un plein manque, Garapp l'interpole entre
-  les deux relevés datés valides les plus proches qui l'encadrent, proportionnellement
-  au temps écoulé. Aucune extrapolation n'est faite hors de ces bornes. Les valeurs
-  concernées sont signalées en orange avec **≈**. Les compteurs saisis sur les deux
-  pleins permettent une mesure directe de la distance.
+- L’option **Depuis le dernier plein complet** permet de déduire le compteur
+  manquant du plein complet précédent. Garapp soustrait la distance de bord au
+  compteur saisi au plein final. Les appoints ne changent pas le point de départ.
+  Le journal, la fiche et les graphiques indiquent **≈** et la provenance.
+  Le champ reste vide pour accueillir un futur relevé. Un compteur déduit ne
+  permet pas de déduire celui d’un autre plein. Les autres périodes, même avec
+  des dates identiques, ne créent aucun point estimé.
+- Si le résultat contredit un relevé antérieur ou ultérieur, Garapp signale
+  l’incohérence et exclut le point de la courbe et des distances par période.
+  Corriger la date, la distance ou le compteur recalcule immédiatement le résultat.
+- **Interpolation**. En dernier recours, Garapp peut estimer un compteur entre
+  les deux relevés datés valides les plus proches qui l’encadrent, au prorata
+  du temps écoulé. Ce calcul de consommation ne crée aucun point de compteur.
+  Aucune extrapolation par date n’est faite hors de ces bornes.
+  Les moyennes qui dépendent d’une distance estimée sont signalées par **≈**.
+- Si un seul trajet reste à estimer entre deux pleins avec compteur connu,
+  Garapp retranche les distances retenues des autres trajets du total observé.
+  Un relevé unique le jour du plein peut aussi servir de borne pour ce calcul.
+  Le solde sert à la consommation uniquement. Les relevés en dehors des dates
+  des pleins limitent les distances possibles. Les compteurs de remise à zéro
+  servent aussi à vérifier le trajet, sans alimenter la courbe ni l’interpolation.
+  Une interpolation incompatible est écartée. Un écart important entre le cumul des distances de bord et les
+  compteurs déclenche une alerte sans modifier les valeurs choisies.
 - **Prix moyen en €/L** : somme des montants complets connus divisée par la somme
   des litres des mêmes achats. La moyenne est donc pondérée par les litres. Les achats
   sans montant complet, sans litres ou avec un montant négatif sont exclus et signalés

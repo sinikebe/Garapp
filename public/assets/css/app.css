@@ -144,6 +144,7 @@ main { min-width: 0; padding: var(--space-xl) var(--space-4xl) var(--space-4xl);
 .trip-help p { margin-block: var(--space-sm) 0; }
 .form-grid .trip-warning { margin: 0; }
 .trip-delta { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+.trip-estimate { grid-column: 1 / -1; font-size: var(--type-xs); line-height: 1.5; margin: 0; color: var(--fuel-price); font-variant-numeric: tabular-nums; }
 .trip-feedback:empty { display: none; }
 .trip-feedback p { margin: 0; }
 .trip-warning { border-left: 3px solid light-dark(#aa530f, #f3b877); background: light-dark(#fff4e6, #382613); color: light-dark(#773807, #ffd8aa); border-radius: 5px; padding: var(--space-md) var(--space-lg); margin-top: var(--space-sm); font-size: var(--type-xs); }
@@ -576,6 +577,7 @@ body[data-layout="parcours"] .component-grid { grid-template-columns: repeat(2, 
 .explorer-chart :is(.is-estimated, .is-warning, .is-partial) { stroke: light-dark(#a85419, #f3b877); stroke-dasharray: 5 3; }
 .explorer-operation { cursor: pointer; }
 .explorer-operation :is(path, circle) { fill: var(--event-wash); stroke: var(--event-color); stroke-width: 2; }
+.explorer-operation.is-estimated path, .explorer-operation.is-warning circle { stroke: light-dark(#a85419, #f3b877); stroke-dasharray: 4 2; }
 .explorer-marker-count { fill: var(--text-primary); font: 600 11px var(--font); pointer-events: none; }
 .explorer-chart [data-explorer-date] { cursor: pointer; }
 .explorer-chart [data-explorer-guide] { pointer-events: none; }

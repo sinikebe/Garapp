@@ -25,6 +25,7 @@ export function validateTrip(trip) {
   if (!trip || typeof trip !== 'object' || Array.isArray(trip) || typeof trip.period !== 'string' || !Object.hasOwn(TRIP_PERIODS, trip.period)) throw Error('Période du tableau de bord invalide.');
   if ((trip.period === 'custom' || trip.startDate != null) && !dateValid(trip.startDate)) throw Error('Indiquez la date de départ du relevé de bord.');
   if (trip.startOdometer != null && (!Number.isSafeInteger(trip.startOdometer) || trip.startOdometer < 0 || trip.startOdometer > 5000000)) throw Error('Le compteur de départ doit être un kilométrage entier entre 0 et 5 000 000.');
+  if (trip.preferInterpolation !== undefined && typeof trip.preferInterpolation !== 'boolean') throw Error('Préférence de distance invalide.');
   for (const [key, [label]] of Object.entries(TRIP_FIELDS)) {
     const value = trip[key];
     if (value != null && (!isAmount(value) || Number(value) < 0 || Number(value) > 5000000)) throw Error(`${label} · indiquez une valeur positive ou nulle, ou laissez ce champ vide.`);
@@ -46,8 +47,12 @@ export function readTrip(values, original) {
   const start = trip.period === 'tank' ? '' : String(values.startOdometer ?? '').trim();
   if (start && !/^\d+$/.test(start)) throw Error('Le compteur de départ doit être un kilométrage entier.');
   trip.startOdometer = start ? Number(start) : null;
+  // Keep the existing source vocabulary readable by older garages. Only an
+  // explicit opt-in can make a date interpolation outrank a trip reading.
+  if (values.distanceSource === 'interpolation' && trip.distance != null) trip.preferInterpolation = true;
+  else delete trip.preferInterpolation;
   for (const key of CHOICES) {
-    const source = values[key + 'Source'] ?? 'reference';
+    const source = key === 'distance' && values.distanceSource === 'interpolation' ? 'reference' : values[key + 'Source'] ?? 'reference';
     trip[key + 'Source'] = source === 'dashboard' && trip[key] == null ? 'reference' : source;
   }
   validateTrip(trip);
@@ -62,12 +67,32 @@ function diverges(a, b, key) {
   return Math.abs(a - b) + 1e-9 >= Math.max(absolute, Math.abs(b) * relative);
 }
 
+export const distanceDiverges = (a, b) => diverges(a, b, 'distance');
+const resetDate = (trip, end) => trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
+
+// Explicit reset counters are useful checks, not observations to interpolate
+// from or plot. Preserve the same period boundaries as the trip comparison.
+function counterChecks(vehicle, groups, date) {
+  const checks = new Map(groups.map(group => [group.date, new Set(group.values)]));
+  for (const record of vehicle.records) {
+    const trip = record.tripComputer;
+    if (trip?.startOdometer == null || trip.period === 'tank' || record.status === 'planned' || !record.date || record.date > date) continue;
+    const start = resetDate(trip, record.date);
+    if (!start || start > record.date) continue;
+    if (!checks.has(start)) checks.set(start, new Set());
+    checks.get(start).add(trip.startOdometer);
+  }
+  return [...checks].map(([date, values]) => ({ date, values: [...values].sort((a, b) => a - b) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function tripContext(vehicle, groups, history, date, intervals, ambiguousDays, undated) {
   const byDate = new Map(groups.map((group, index) => [group.date, { ...group, index }]));
   const fills = history.filter((record) => record.fuel?.fullTank === true);
   const fullAt = new Map(fills.filter((entry) => entry.odometer != null && !ambiguousDays.has(entry.date))
     .map((entry) => [entry.date + '/' + entry.odometer, entry]));
-  return { groups, byDate, fills, capacity: decimal(vehicle.fuelTankCapacity), date, intervals, fullAt, ambiguousDays, undated };
+  const checks = counterChecks(vehicle, groups, date);
+  return { groups, checks, byDate, fills, capacity: decimal(vehicle.fuelTankCapacity), date, intervals, fullAt, ambiguousDays, undated };
 }
 
 // Only a continuous chain of closed tanks measures consumption. A separate
@@ -94,23 +119,27 @@ function stationVolume(record, bounds, context) {
 function tripBounds(record, trip, context, cycle) {
   const { groups, byDate, fills } = context;
   const end = record.date, endGroup = byDate.get(end);
-  const endKm = record.odometer ?? (endGroup?.values.length === 1 ? endGroup.values[0] : null);
+  const endKm = record.odometer ?? (!cycle && endGroup?.values.length === 1 ? endGroup.values[0] : null);
   const tank = trip.period === 'tank';
   const previous = tank ? cycle?.from ?? fills.findLast((entry) => entry.id !== record.id && !context.ambiguousDays.has(entry.date)
     && (entry.date < end || entry.date === end && entry.odometer != null && endKm != null && entry.odometer < endKm)) : null;
   // Day/week readings run from the previous day's close or the close seven
   // days before. An explicit reset counter takes priority over that convention.
-  const start = tank ? previous?.date : trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
+  const start = tank ? previous?.date : resetDate(trip, end);
   const startGroup = byDate.get(start);
   const counters = startGroup?.values.filter((value) => start !== end || endKm == null || value < endKm) ?? [];
-  const startKm = (tank ? previous?.odometer : trip.startOdometer) ?? (counters.length === 1 ? counters[0] : null);
+  const startKm = (tank ? previous?.odometer : trip.startOdometer) ?? (!tank && counters.length === 1 ? counters[0] : null);
   const ordered = !!start && !!end && start <= end;
   // A fill yesterday or seven days ago need not have been the last drive
   // before the computer reset. Require confirmation of that reset counter.
   const explicitBounds = tank || trip.period === 'custom' || trip.startOdometer != null;
-  const match = !!cycle && ordered && explicitBounds && (tank || (start === cycle.from.date && startKm != null && startKm === cycle.from.odometer));
+  const match = !!cycle && ordered && explicitBounds && (tank || start === cycle.from.date && (
+    startKm != null && startKm === cycle.from.odometer ||
+    trip.period === 'custom' && cycle.from.odometer == null && startKm == null && !counters.length
+  ));
   const measured = ordered && startKm != null && endKm != null ? endKm - startKm : null;
-  const distance = match ? cycle.distance ?? (measured === 0 ? 0 : null) : measured != null && measured >= 0 ? measured : null;
+  // A reconstructed counter is never independent evidence against the driver.
+  const distance = measured === 0 || measured > 0 && !(match && cycle.reason) ? measured : null;
   const before = endGroup ? groups[endGroup.index - 1] : null;
   const after = endGroup ? groups[endGroup.index + 1] : null;
   const outOfOrder = endKm != null && (before && before.values.at(-1) > endKm || after && after.values[0] < endKm);
@@ -123,7 +152,11 @@ export function compareTrip(record, context, cycle = null) {
   const { start, end, startKm, endKm, measured, distance, match, ordered } = bounds;
   const board = Object.fromEntries(Object.keys(TRIP_FIELDS).map((key) => [key, decimal(trip[key])]));
   const reference = { distance, consumed: stationVolume(record, bounds, context) };
-  reference.consumption = rate(reference.consumed, distance);
+  const interpolatedDistance = match ? cycle.interpolatedDistance : null;
+  const estimatedDistance = match && cycle.estimated ? cycle.distance : null;
+  // The ticket can still check the displayed average over a known trip.
+  // Never feed an interpolated distance back into the discrepancy checks.
+  reference.consumption = rate(reference.consumed, distance ?? board.distance);
   const sources = {};
   const pick = (key, value) => {
     const useBoard = board[key] != null && (trip[key + 'Source'] === 'dashboard' || value == null);
@@ -131,6 +164,13 @@ export function compareTrip(record, context, cycle = null) {
     return useBoard ? board[key] : value;
   };
   const selected = { distance: pick('distance', distance), consumed: pick('consumed', reference.consumed) };
+  if (trip.preferInterpolation && interpolatedDistance != null && board.distance != null) {
+    selected.distance = interpolatedDistance;
+    sources.distance = 'estimate';
+  } else if (selected.distance == null && estimatedDistance != null) {
+    selected.distance = estimatedDistance;
+    sources.distance = 'estimate';
+  }
   const calculated = rate(selected.consumed, selected.distance);
   if (trip.consumptionSource === 'station' && reference.consumption != null) {
     selected.consumption = reference.consumption;
@@ -152,6 +192,7 @@ export function compareTrip(record, context, cycle = null) {
   if (!end || end > context.date) warn('end', !end ? 'Date du relevé manquante.' : 'La date du relevé est dans le futur.');
   if (context.ambiguousDays.has(end)) warn('ambiguous', 'Plusieurs ravitaillements sont indissociables à cette date. Vérifiez les compteurs et les doublons.');
   if (context.undated && record.type === 'fuel' && end) warn('undated', 'Un ravitaillement sans date empêche de vérifier les litres de la période.');
+  if (match && context.counterConflicts.has(cycle.from.id)) warn('counterConflict', context.counterConflicts.get(cycle.from.id));
   if (start && end && start > end) warn('dates', 'Le départ est postérieur au relevé. Vérifiez les dates.');
   if (bounds.outOfOrder || measured < 0 || cycle?.reason === 'decrease') warn('order', 'Le compteur recule par rapport aux dates des relevés. Vérifiez le kilométrage et les dates.');
   if (bounds.counters.length > 1 && startKm == null) warn('multiple', 'Plusieurs compteurs correspondent au départ. Précisez le kilométrage de départ.');
@@ -163,10 +204,11 @@ export function compareTrip(record, context, cycle = null) {
   const tripKm = board.distance ?? distance;
   const used = board.consumed ?? reference.consumed;
   const implied = rate(used, tripKm);
-  if (board.consumption != null && (board.distance != null || board.consumed != null) && diverges(board.consumption, implied, 'consumption')) {
+  const independentRatio = board.consumed != null || board.distance != null && distance != null;
+  if (board.consumption != null && independentRatio && diverges(board.consumption, implied, 'consumption')) {
     warn('ratio', `${number(used)} L sur ${number(tripKm)} km donnent ${number(implied)} L/100 km. Vérifiez la moyenne de bord et la période.`);
   }
-  if (board.consumption != null && calculated != null && calculated !== implied && calculated !== reference.consumption
+  if (sources.distance !== 'estimate' && board.consumption != null && calculated != null && calculated !== implied && calculated !== reference.consumption
     && diverges(board.consumption, calculated, 'consumption')) {
     warn('selection', `Les litres et la distance retenus donnent ${number(calculated)} L/100 km. Vérifiez les sources choisies.`);
   }
@@ -192,7 +234,10 @@ export function compareTrip(record, context, cycle = null) {
   }
   return { record, start, end, startKm, endKm, match, board, reference, selected, sources, calculated, deltas, warnings, hours,
     impliedLitres, impliedDistance,
-    estimated: !!(match && cycle.estimated), share: selected.distance > 0 && board.coasting != null && board.coasting <= selected.distance ? board.coasting / selected.distance * 100 : null };
+    estimated: sources.distance === 'estimate', interpolatedDistance,
+    startEstimate: match ? context.estimates.get(cycle.from.id) : null,
+    endEstimate: match ? context.estimates.get(cycle.to.id) : null,
+    share: selected.distance > 0 && board.coasting != null && board.coasting <= selected.distance ? board.coasting / selected.distance * 100 : null };
 }
 
 /** Reconcile shorter reset periods only along one unbroken, unambiguous chain.

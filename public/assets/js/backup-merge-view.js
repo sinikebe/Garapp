@@ -22,6 +22,7 @@ const FIELD_NAMES = {
   tripComputer: 'Relevé de bord', startDate: 'Début du relevé', startOdometer: 'Compteur de départ',
   consumption: 'Consommation moyenne', consumed: 'Litres consommés', distance: 'Distance parcourue', speed: 'Vitesse moyenne', coasting: 'Distance sans consommation',
   consumptionSource: 'Source de la moyenne', consumedSource: 'Source du volume', distanceSource: 'Source de la distance',
+  preferInterpolation: 'Préférer la distance interpolée',
   insurances: 'Contrats d’assurance', insurance: 'Échéance d’assurance', provider: 'Assureur', reference: 'Référence',
   firstDate: 'Première échéance', endDate: 'Fin du contrat', debitDay: 'Jour du prélèvement', tariffs: 'Tarifs', from: 'À partir du mois',
   skippedPeriods: 'Échéances exclues', contractId: 'Contrat associé', period: 'Mois', generated: 'Échéance générée',
@@ -100,7 +101,7 @@ function preview(value, depth = 0, key = '', role = null) {
   const entries = Object.entries(value).filter(([field]) => field !== 'id' && field !== 'dataUrl');
   if (!entries.length) return '<span class="merge-muted">Objet vide</span>';
   if (depth >= 3) return `<span>${countLabel(entries.length, 'propriété', 'propriétés')}</span>`;
-  const limit = role === 'trip' ? 12 : 8;
+  const limit = role === 'trip' ? 13 : 8;
   const content = entries.slice(0, limit).map(([field, item]) => `<div><dt>${esc(labelFor(field, role))}</dt><dd>${preview(item, depth + 1, field, item && typeof item === 'object' ? childRole(role, field) : role)}</dd></div>`).join('');
   return `<dl class="merge-value-fields">${content}</dl>${entries.length > limit ? `<span class="merge-muted">${entries.length - limit} autre(s) propriété(s) dans cette copie.</span>` : ''}`;
 }

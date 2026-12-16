@@ -1,0 +1,15 @@
+{
+  "date": "2026-03-31",
+  "vehicles": {
+    "cycle": {
+      "estimates": { "start": 20000 }, "conflicts": [],
+      "monthlyKm": { "2025-11": 100, "2025-12": 400, "2026-01": 300 },
+      "yearlyKm": { "2025": 500, "2026": 300 },
+      "consumption": 6, "costPerKm": 0.12
+    },
+    "prior": { "estimates": {}, "conflicts": ["start"] },
+    "between": { "estimates": {}, "conflicts": ["start"] },
+    "period": { "estimates": {}, "conflicts": [] },
+    "chain": { "estimates": { "start": 32500 }, "conflicts": [] }
+  }
+}

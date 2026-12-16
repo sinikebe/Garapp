@@ -1,7 +1,8 @@
 import { graphData, graphLayout, graphExpenseCategories, GRAPH_MEASURES } from './graph-data.js';
 import { expenseCategoriesMarkup } from './overview-view.js';
 import { eventProfile } from './event-profiles.js';
-import { escapeHtml as esc, formatDate, formatMileage, icon } from './ui-format.js';
+import { escapeHtml as esc, formatDate, icon } from './ui-format.js';
+import { recordMileage } from './trip-view.js';
 import { recordCost } from './garage.js';
 import { formatExactAmount } from './amounts.js';
 
@@ -24,21 +25,23 @@ const groupedDates = (records) => {
   return [...groups];
 };
 
-function operationTitle(records) {
-  return records.map((record) => `${record.title} · ${formatDate(record.date)} · ${formatMileage(record.odometer)}`).join('\n');
+function operationTitle(records, layout) {
+  return records.map((record) => `${record.title} · ${formatDate(record.date)} · ${recordMileage(record, layout)}`).join('\n');
 }
 
 export function graphOperationMarkers(layout, mileage) {
   const groups = new Map();
   for (const record of layout.operations) {
-    if (record.odometer === null) continue;
-    const key = `${record.date}:${record.odometer}`;
+    const value = record.odometer ?? layout.estimates.get(record.id)?.value;
+    if (value == null) continue;
+    const key = `${record.date}:${value}`;
     if (!groups.has(key)) groups.set(key, []); groups.get(key).push(record);
   }
   return [...groups.values()].map((records) => {
-    const record = records[0], x = layout.x(record.date), y = mileage.y(record.odometer);
+    const record = records[0], x = layout.x(record.date), y = mileage.y(record.odometer ?? layout.estimates.get(record.id).value);
+    const estimated = records.every(one => one.odometer == null);
     const kind = records.every((one) => one.type === record.type) ? eventProfile(record.type).kind : 'other';
-    return `<g class="explorer-operation" data-event-kind="${kind}" data-explorer-date="${record.date}"${records.length === 1 ? ` data-record="${esc(record.id)}"` : ''}><title>${esc(operationTitle(records))}</title><path d="M${x} ${y - 6}l6 6-6 6-6-6Z"/>${records.length > 1 ? `<text class="explorer-marker-count" x="${x + 9}" y="${y + 4}">${records.length}</text>` : ''}</g>`;
+    return `<g class="explorer-operation${estimated ? ' is-estimated' : ''}" data-event-kind="${kind}" data-explorer-date="${record.date}"${records.length === 1 ? ` data-record="${esc(record.id)}"` : ''}><title>${esc(operationTitle(records, layout))}</title><path d="M${x} ${y - 6}l6 6-6 6-6-6Z"/>${records.length > 1 ? `<text class="explorer-marker-count" x="${x + 9}" y="${y + 4}">${records.length}</text>` : ''}</g>`;
   }).join('');
 }
 
@@ -69,7 +72,7 @@ export function explorerSvg(layout) {
     const points = lane.points.map((point) => point.values.map((value) => {
       const x = layout.x(point.date), y = lane.y(value);
       const title = `${labelDate(point)} : ${point.estimated ? 'environ ' : ''}${valueText({ ...point, values: [value] }, lane)}${point.dashboard ? ' · valeurs de bord' : ''}${point.partial ? lane.key === 'distance' ? ' · période partiellement observée' : ' · sous-total connu' : ''}${point.warning ? ' · relevés à vérifier' : ''}${point.excluded ? ` · ${point.excluded} ${point.excludedLabel}` : ''}`;
-      const shape = lane.mode === 'bars' && value !== 0 ? `<path class="explorer-bar${point.partial ? ' is-partial' : ''}" d="M${x} ${lane.y(0)}V${y}"/>` : '';
+      const shape = lane.mode === 'bars' && value !== 0 ? `<path class="explorer-bar${point.partial ? ' is-partial' : ''}${point.estimated ? ' is-estimated' : ''}" d="M${x} ${lane.y(0)}V${y}"/>` : '';
       return `<g data-explorer-date="${point.date}"><title>${esc(title)}</title>${shape}<circle class="explorer-point${point.estimated ? ' is-estimated' : ''}${point.warning ? ' is-warning' : ''}" cx="${x}" cy="${y}" r="3.5"/></g>`;
     }).join('')).join('');
     return `<g class="explorer-lane" data-series-key="${lane.key}"><text class="explorer-lane-title" x="${layout.left}" y="${lane.top - 12}">${esc(lane.label)} · ${esc(lane.unit)}</text>${ticks}${lane.key === 'mileage' ? columns + distanceAxis : ''}${segments}${points}${lane.key === 'mileage' ? graphOperationMarkers(layout, lane) : ''}${!known.length ? `<text class="chart-axis-label" x="${layout.left}" y="${lane.top + 55}">Aucune valeur calculable sur cet intervalle</text>` : ''}</g>`;
@@ -77,10 +80,10 @@ export function explorerSvg(layout) {
   const events = groupedDates(layout.operations).map(([date, records]) => {
     const x = layout.x(date), y = layout.eventTop + 27;
     const kind = records.every((record) => record.type === records[0].type) ? eventProfile(records[0].type).kind : 'other';
-    return `<g class="explorer-operation" data-event-kind="${kind}" data-explorer-date="${date}"${records.length === 1 ? ` data-record="${esc(records[0].id)}"` : ''}><title>${esc(operationTitle(records))}</title><circle cx="${x}" cy="${y}" r="${records.length > 1 ? 8 : 5}"/>${records.length > 1 ? `<text class="explorer-marker-count" x="${x}" y="${y + 4}" text-anchor="middle">${records.length}</text>` : ''}</g>`;
+    return `<g class="explorer-operation${records.some(record => layout.counterConflicts.has(record.id)) ? ' is-warning' : ''}" data-event-kind="${kind}" data-explorer-date="${date}"${records.length === 1 ? ` data-record="${esc(records[0].id)}"` : ''}><title>${esc(operationTitle(records, layout))}</title><circle cx="${x}" cy="${y}" r="${records.length > 1 ? 8 : 5}"/>${records.length > 1 ? `<text class="explorer-marker-count" x="${x}" y="${y + 4}" text-anchor="middle">${records.length}</text>` : ''}</g>`;
   }).join('');
   const labelDates = [...new Set([layout.first, layout.last])];
-  return `<svg class="explorer-chart" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-labelledby="explorer-svg-title explorer-svg-desc"><title id="explorer-svg-title">Mesures et opérations du véhicule dans le temps</title><desc id="explorer-svg-desc">Chaque piste conserve son unité et son échelle automatique. Le compteur et les kilomètres parcourus partagent la première piste : courbe et axe gauche pour le compteur, colonnes et axe droit pour la distance. Les distances par année ou par mois sont estimées au prorata du temps quand les relevés chevauchent les limites de période. Toutes les pistes partagent les mêmes dates réelles. Les losanges identifient les opérations avec un compteur connu ; le bandeau inférieur inclut aussi celles sans compteur. Les points orange pointillés signalent les estimations ou les relevés à vérifier. Les données inconnues interrompent les courbes. Le sélecteur sous le graphique donne accès aux valeurs exactes et aux fiches.</desc>${lanes}<text class="explorer-lane-title" x="${layout.left}" y="${layout.eventTop - 4}">Opérations · ${layout.operations.length}</text><path class="chart-gridline" d="M${layout.left} ${layout.eventTop + 27}H${layout.width - layout.right}"/>${events}<path class="chart-guide" data-explorer-guide d=""/>${labelDates.map((date, index) => `<text class="chart-axis-label" x="${layout.x(date)}" y="${layout.height - 12}" text-anchor="${labelDates.length === 1 ? 'middle' : index === 0 ? 'start' : 'end'}">${esc(formatDate(date))}</text>`).join('')}</svg>`;
+  return `<svg class="explorer-chart" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-labelledby="explorer-svg-title explorer-svg-desc"><title id="explorer-svg-title">Mesures et opérations du véhicule dans le temps</title><desc id="explorer-svg-desc">Chaque piste conserve son unité et son échelle automatique. Le compteur et les kilomètres parcourus partagent la première piste : courbe et axe gauche pour le compteur, colonnes et axe droit pour la distance. Les distances par année ou par mois sont estimées au prorata du temps quand les relevés chevauchent les limites de période. Toutes les pistes partagent les mêmes dates réelles. Les losanges indiquent les opérations avec un kilométrage saisi ou estimé. Le bandeau inférieur inclut aussi celles sans compteur. Les points orange pointillés signalent les estimations ou les relevés à vérifier. Les données inconnues interrompent les courbes. Le sélecteur sous le graphique donne accès aux valeurs exactes et aux fiches.</desc>${lanes}<text class="explorer-lane-title" x="${layout.left}" y="${layout.eventTop - 4}">Opérations · ${layout.operations.length}</text><path class="chart-gridline" d="M${layout.left} ${layout.eventTop + 27}H${layout.width - layout.right}"/>${events}<path class="chart-guide" data-explorer-guide d=""/>${labelDates.map((date, index) => `<text class="chart-axis-label" x="${layout.x(date)}" y="${layout.height - 12}" text-anchor="${labelDates.length === 1 ? 'middle' : index === 0 ? 'start' : 'end'}">${esc(formatDate(date))}</text>`).join('')}</svg>`;
 }
 
 export function explorerSelection(data, layout, date) {
@@ -88,16 +91,18 @@ export function explorerSelection(data, layout, date) {
   for (const column of layout.columns.filter((one) => one.date === date)) facts.unshift({ lane: { key: 'distance', label: 'Kilomètres parcourus', unit: 'km' }, point: { ...column, values: column.value === null ? [] : [column.value], warning: column.issues > 0 } });
   const operations = layout.operations.filter((record) => record.date === date);
   const records = new Map(operations.map((record) => [record.id, record]));
-  const sources = new Map(data.operations.map((record) => [record.id, record]));
+  const sources = data.readingSources;
   let vehicleSource = false;
   for (const { point } of facts) {
     for (const record of point.records ?? []) records.set(record.id, record);
     for (const reading of point.readings ?? []) {
       if (reading.source === 'vehicle') vehicleSource = true;
       else { const record = sources.get(reading.id); if (record) records.set(record.id, record); }
+      const closing = sources.get(reading.sourceId);
+      if (closing) records.set(closing.id, closing);
     }
   }
-  return `<h3>${esc(formatDate(date))}</h3>${facts.length ? `<dl class="explorer-facts">${facts.map(({ lane, point }) => `<div><dt>${esc(lane.label)}${point.key ? ` · ${esc(labelDate(point))}` : ''}</dt><dd>${point.estimated ? '≈ ' : ''}${esc(valueText(point, lane))}${point.dashboard ? ' · valeurs de bord' : ''}${point.partial ? lane.key === 'distance' ? ' · période partiellement observée' : ' · sous-total connu' : ''}${point.warning ? ' · relevés à vérifier' : ''}${point.excluded ? ` · ${point.excluded} ${point.excludedLabel}` : ''}</dd></div>`).join('')}</dl>` : ''}${operations.length ? `<p>${operations.length} opération(s) à cette date</p>` : ''}<div class="stats-sources">${vehicleSource ? '<button type="button" class="text-button" data-action="edit-vehicle">Relevé de la fiche véhicule</button>' : ''}${[...records.values()].map((record) => `<div>${sourceButton(record)}<small>${esc(formatDate(record.date))} · ${esc(formatMileage(record.odometer))} · ${esc(formatExactAmount(recordCost(record).total))}</small></div>`).join('')}</div>`;
+  return `<h3>${esc(formatDate(date))}</h3>${facts.length ? `<dl class="explorer-facts">${facts.map(({ lane, point }) => `<div><dt>${esc(lane.label)}${point.key ? ` · ${esc(labelDate(point))}` : ''}</dt><dd>${point.estimated ? '≈ ' : ''}${esc(valueText(point, lane))}${point.dashboard ? ' · valeurs de bord' : ''}${point.partial ? lane.key === 'distance' ? ' · période partiellement observée' : ' · sous-total connu' : ''}${point.warning ? ' · relevés à vérifier' : ''}${point.excluded ? ` · ${point.excluded} ${point.excludedLabel}` : ''}</dd></div>`).join('')}</dl>` : ''}${operations.length ? `<p>${operations.length} opération(s) à cette date</p>` : ''}<div class="stats-sources">${vehicleSource ? '<button type="button" class="text-button" data-action="edit-vehicle">Relevé de la fiche véhicule</button>' : ''}${[...records.values()].map((record) => `<div>${sourceButton(record)}<small>${esc(formatDate(record.date))} · ${esc(recordMileage(record, data))} · ${esc(formatExactAmount(recordCost(record).total))}</small>${data.counterConflicts.has(record.id) ? `<p class="trip-warning">${esc(data.counterConflicts.get(record.id))}</p>` : ''}</div>`).join('')}</div>`;
 }
 
 export function renderGraphExplorer(container, vehicle, options = {}, state = {}) {
@@ -109,8 +114,8 @@ export function renderGraphExplorer(container, vehicle, options = {}, state = {}
     <fieldset class="explorer-legend"><legend>Mesures</legend>${GRAPH_MEASURES.map((measure) => `<button type="button" class="explorer-legend-item" data-graph-measure="${measure.key}" data-series-key="${measure.key}" aria-pressed="${state.measures.includes(measure.key)}"><span class="explorer-swatch" aria-hidden="true"></span>${esc(measure.label)} <small>${esc(measure.unit)}</small></button>`).join('')}</fieldset>
     <fieldset class="explorer-legend"><legend>Repères des opérations</legend>${data.types.map((type, index) => `<button type="button" class="explorer-legend-item" data-graph-type="${index}" data-event-kind="${eventProfile(type.key).kind}" aria-pressed="${!state.hiddenTypes.includes(type.key)}">${icon(eventProfile(type.key).icon)}${esc(type.label)} <small data-graph-type-count="${index}">${type.count}</small></button>`).join('') || '<p class="hint">Aucune opération datée dans la période choisie.</p>'}</fieldset>
     <p class="hint" data-help-keep>Mêmes dates, échelles indépendantes. Chaque piste s’ajuste aux valeurs affichées. Les types d’opérations filtrent les repères ; les mesures conservent leur historique de calcul. Dépenses : ${esc(data.scope)}. Les indicateurs mensuels sont placés en fin de mois. Les prévisions, dates futures, fiches sans date et corbeille sont exclues.</p></details>
-    <div class="explorer-range"><label>Du<input type="date" data-explorer-from min="${data.start}" max="${data.end}" value="${layout.first}"></label><label>Au<input type="date" data-explorer-to min="${data.start}" max="${data.end}" value="${layout.last}"></label><button type="button" class="text-button" data-explorer-reset>Rétablir la période</button><label>Kilomètres parcourus<select data-explorer-grouping><option value="year"${state.grouping === 'year' ? ' selected' : ''}>Par an</option><option value="month"${state.grouping === 'month' ? ' selected' : ''}>Par mois</option></select></label></div><p class="hint">Courbe : compteur (axe gauche, km). Colonnes : kilomètres parcourus (axe droit, km), avec une échelle indépendante. Les intervalles qui chevauchent plusieurs périodes sont répartis au prorata du temps : ≈ indique cette estimation. Le pointillé signale une estimation ou une période incomplète.</p><p class="form-error" role="alert" data-explorer-error hidden></p>
-    <div class="explorer-scroll" data-explorer-plot></div><div class="chart-selection explorer-selection"><label>Valeurs et opérations à consulter<select data-explorer-date-select aria-label="Date à consulter"></select></label><div data-explorer-detail aria-live="polite"></div></div><p class="hint" data-help-keep>Les opérations sans compteur sont dans le bandeau inférieur. Cliquez sur un repère pour consulter sa fiche ; les groupes chiffrés regroupent plusieurs opérations à la même date. Aucune distance n’est extrapolée avant le premier relevé ou après le dernier. Les périodes sans distance calculable restent inconnues.</p></section><section class="panel stats-panel"><h2>Répartition des dépenses par type</h2><div data-explorer-expenses></div><p class="hint" data-help-keep>Montants connus dans la période affichée, selon le périmètre choisi. Les remboursements gardent leur signe ; les barres se comparent en valeur absolue.</p></section>`;
+    <div class="explorer-range"><label>Du<input type="date" data-explorer-from min="${data.start}" max="${data.end}" value="${layout.first}"></label><label>Au<input type="date" data-explorer-to min="${data.start}" max="${data.end}" value="${layout.last}"></label><button type="button" class="text-button" data-explorer-reset>Rétablir la période</button><label>Kilomètres parcourus<select data-explorer-grouping><option value="year"${state.grouping === 'year' ? ' selected' : ''}>Par an</option><option value="month"${state.grouping === 'month' ? ' selected' : ''}>Par mois</option></select></label></div><p class="hint">Courbe : compteur (axe gauche, km). Colonnes : kilomètres parcourus (axe droit, km), avec une échelle indépendante. Les intervalles qui chevauchent plusieurs périodes sont répartis au prorata du temps : ≈ indique cette estimation. Le pointillé signale une estimation ou une période incomplète. Le compteur d’un plein complet peut être estimé à partir de la distance de bord du plein complet suivant.</p><p class="form-error" role="alert" data-explorer-error hidden></p>
+    <div class="explorer-scroll" data-explorer-plot></div><div class="chart-selection explorer-selection"><label>Valeurs et opérations à consulter<select data-explorer-date-select aria-label="Date à consulter"></select></label><div data-explorer-detail aria-live="polite"></div></div><p class="hint" data-help-keep>Les opérations sans compteur exploitable restent dans le bandeau inférieur. Cliquez sur un repère pour consulter sa fiche ; les groupes chiffrés regroupent plusieurs opérations à la même date. Aucune distance n’est extrapolée avant le premier relevé ou après le dernier. Les périodes sans distance calculable restent inconnues.</p></section><section class="panel stats-panel"><h2>Répartition des dépenses par type</h2><div data-explorer-expenses></div><p class="hint" data-help-keep>Montants connus dans la période affichée, selon le périmètre choisi. Les remboursements gardent leur signe ; les barres se comparent en valeur absolue.</p></section>`;
   const plot = container.querySelector('[data-explorer-plot]'), select = container.querySelector('[data-explorer-date-select]');
   const showDate = (date) => {
     state.selectedDate = date; select.value = date;

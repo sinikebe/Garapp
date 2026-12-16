@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "activeId": "cycle",
+  "vehicles": [
+    {
+      "id": "cycle", "name": "Fictif · plein entre deux années", "fuelTankCapacity": "50",
+      "components": [{ "id": "air", "name": "Filtre fictif", "intervalKm": 15000 }],
+      "records": [
+        { "id": "before", "type": "reading", "title": "Relevé initial", "date": "2025-11-21", "odometer": 19900 },
+        { "id": "start", "type": "fuel", "title": "Plein de départ", "date": "2025-12-01", "odometer": null, "fuel": { "fullTank": true, "litres": "35" }, "totalAmount": "70" },
+        { "id": "service", "type": "revision", "title": "Entretien fictif", "date": "2025-12-21", "odometer": 20200, "componentIds": ["air"], "totalAmount": "39.95" },
+        { "id": "partial", "type": "fuel", "title": "Appoint", "date": "2026-01-01", "odometer": 20400, "fuel": { "fullTank": false, "litres": "12" }, "totalAmount": "24" },
+        { "id": "end", "type": "fuel", "title": "Plein d’arrivée", "date": "2026-01-21", "odometer": 20700, "fuel": { "fullTank": true, "litres": "30" }, "totalAmount": "60",
+          "tripComputer": { "period": "tank", "distance": "700", "consumption": "6.1", "consumed": "42", "speed": "50", "coasting": "100", "distanceSource": "reference", "consumedSource": "reference", "consumptionSource": "reference" } },
+        { "id": "planned", "type": "reading", "title": "Relevé prévu, hors calcul", "status": "planned", "date": "2025-11-29", "odometer": 35000 }
+      ]
+    },
+    {
+      "id": "prior", "name": "Fictif · conflit avant le départ", "components": [],
+      "records": [
+        { "id": "before", "type": "revision", "title": "Contrôle antérieur", "date": "2026-01-02", "odometer": 5100 },
+        { "id": "start", "type": "fuel", "title": "Plein sans compteur", "date": "2026-01-05", "odometer": null, "fuel": { "fullTank": true, "litres": "20" } },
+        { "id": "end", "type": "fuel", "title": "Plein à contrôler", "date": "2026-01-15", "odometer": 5600, "fuel": { "fullTank": true, "litres": "30" }, "tripComputer": { "period": "tank", "distance": "600" } }
+      ]
+    },
+    {
+      "id": "between", "name": "Fictif · conflit en cours de trajet", "components": [],
+      "records": [
+        { "id": "start", "type": "fuel", "title": "Premier plein", "date": "2026-02-01", "odometer": null, "fuel": { "fullTank": true, "litres": "40" } },
+        { "id": "repair", "type": "reparation", "title": "Réparation intermédiaire", "date": "2026-02-04", "odometer": 6800 },
+        { "id": "end", "type": "fuel", "title": "Deuxième plein", "date": "2026-02-11", "odometer": 7500, "fuel": { "fullTank": true, "litres": "32" }, "tripComputer": { "period": "tank", "distance": "500" } }
+      ]
+    },
+    {
+      "id": "period", "name": "Fictif · période personnalisée", "components": [],
+      "records": [
+        { "id": "start", "type": "fuel", "title": "Départ", "date": "2026-02-01", "odometer": null, "fuel": { "fullTank": true, "litres": "32" } },
+        { "id": "end", "type": "fuel", "title": "Retour", "date": "2026-02-08", "odometer": 16000, "fuel": { "fullTank": true, "litres": "24" }, "tripComputer": { "period": "custom", "startDate": "2026-02-01", "distance": "400" } }
+      ]
+    },
+    {
+      "id": "chain", "name": "Fictif · compteurs manquants consécutifs", "components": [],
+      "records": [
+        { "id": "before", "type": "fuel", "title": "Premier plein", "date": "2026-03-01", "odometer": 32000, "fuel": { "fullTank": true, "litres": "40" } },
+        { "id": "gap", "type": "fuel", "title": "Arrivée sans compteur", "date": "2026-03-06", "odometer": null, "fuel": { "fullTank": true, "litres": "12" }, "tripComputer": { "period": "tank", "distance": "200" } },
+        { "id": "start", "type": "fuel", "title": "Départ sans compteur", "date": "2026-03-11", "odometer": null, "fuel": { "fullTank": true, "litres": "18" }, "tripComputer": { "period": "tank", "distance": "300" } },
+        { "id": "end", "type": "fuel", "title": "Arrivée avec compteur", "date": "2026-03-16", "odometer": 33000, "fuel": { "fullTank": true, "litres": "30" }, "tripComputer": { "period": "tank", "distance": "500" } }
+      ]
+    }
+  ]
+}

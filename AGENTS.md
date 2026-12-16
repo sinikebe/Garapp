@@ -51,6 +51,19 @@ final PWA fingerprints consistent, as described in `docs/cloudflare-hosting.md`.
 
 Every change PR targets `dev` first. After review and successful CI, changes
 may merge into `dev` without a separate production approval.
-`main` accepts only a PR from this repository's `dev` branch, after preview
-testing and explicit owner approval for that promotion. Never merge a feature
-branch directly into `main` or bypass this promotion with a direct push.
+`main` accepts only a PR from this repository's `dev` branch. Never merge a
+feature branch directly into `main` or bypass this promotion with a direct push.
+
+Standing owner approval for Garapp releases applies while all of these conditions hold.
+
+- Extend the synthetic scenarios in `test/fixtures/scenarios/` as features evolve.
+  Keep the original backup compatibility fixtures intact.
+- Delegate an independent adversarial review using the scenarios. Fix findings,
+  add regression checks and repeat independent review until no issues remain.
+- Verify backup compatibility with earlier releases and check that original
+  records survive import and export. Verify CI and the deployed dev preview.
+- Promote only the reviewed and tested dev revision with high confidence in
+  the release. Pause if data integrity, a failing check or an unresolved risk
+  makes promotion uncertain. A change to dev requires revalidation.
+
+This authorization covers Garapp only and can be superseded by owner instructions.

@@ -17,8 +17,9 @@ The application has no second publication workflow or local deployment controlle
 
 All change PRs target `dev` first and may merge after review and successful CI.
 Production promotion uses only a same-repository PR from `dev` into `main`,
-after preview testing and explicit owner approval. Feature branches never merge
-directly into `main`; a direct push must not bypass the promotion policy.
+after preview testing and verification of the owner's [release conditions](../AGENTS.md).
+Feature branches never merge directly into `main`. A direct push must not bypass
+the promotion policy.
 
 The common runner is `ubuntu-24.04`, with Node.js 24.22.2 from `.node-version`,
 npm 11.19.1 from `packageManager`, and local Wrangler 4.161.0 from the lockfile.
