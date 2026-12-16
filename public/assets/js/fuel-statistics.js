@@ -2,7 +2,7 @@
 import { today, recordCost } from './garage.js';
 import { sumAmounts } from './amounts.js';
 import { mileageHistory, statisticsRange, usableMileageInterval } from './statistics.js';
-import { checkTripSeries, compareTrip, counterChecks, tripContext } from './trip-computer.js';
+import { checkTripSeries, compareTrip, counterChecks, distanceDiverges, tripContext } from './trip-computer.js';
 import { formatDate, formatMileage } from './ui-format.js';
 
 const inRange = (date, range) => (!range.start || date >= range.start) && date <= range.end;
@@ -198,43 +198,98 @@ function estimatedCostSummary(cycles) {
   };
 }
 
-// Between two *recorded* full-tank counters, calendar distances and selected
-// board distances must fit the same span. A single residual is identifiable.
-// Never turn that distance into another odometer or change a manual choice.
-function reconcileDistances(context, trips) {
-  let span = [];
-  for (const interval of context.intervals.values()) {
-    if (interval.from.odometer != null || span.at(-1)?.to !== interval.from) span = [];
-    if (!span.length && interval.from.odometer == null) continue;
-    span.push(interval);
-    if (interval.to.odometer == null || span.length < 2) continue;
-    const total = interval.to.odometer - span[0].from.odometer;
-    const automatic = [];
-    let fixed = 0, provisional = 0, complete = total > 0;
-    for (const cycle of span) {
-      const trip = trips.get(cycle.to.id);
-      const selected = trip?.match && trip.board.distance != null;
-      if (selected) fixed += trip.selected.distance;
-      else if (cycle.estimated && cycle.distance > 0) {
-        automatic.push(cycle);
-        provisional += cycle.distance;
-      } else complete = false;
+// A unique reading on the fill date also brackets a consumption interval.
+// Earlier and later readings only bound it. Neither becomes a new counter.
+function fillBounds(record, { groups, byDate }) {
+  if (record.odometer != null) return { min: record.odometer, max: record.odometer };
+  const same = byDate.get(record.date);
+  if (same) return { min: same.values[0], max: same.values.at(-1) };
+  const before = groups.findLast(group => group.date < record.date);
+  const after = groups.find(group => group.date > record.date);
+  return { min: before?.values.at(-1) ?? 0, max: after?.values[0] ?? Infinity };
+}
+
+// Check every continuous stretch, including shorter ones bounded by a service
+// or a dated vehicle reading. Missing legs can only increase the known sum.
+function distanceConflict(bounds, lengths, significant) {
+  for (let from = 0; from < lengths.length; from++) {
+    let km = 0, missing = false;
+    for (let to = from + 1; to <= lengths.length; to++) {
+      const length = lengths[to - 1];
+      if (length == null) missing = true;
+      else km += length;
+      const max = bounds[to].max - bounds[from].min;
+      const min = bounds[to].min - bounds[from].max;
+      if (max < 0 || min > max) continue; // An inversion has its own diagnostic.
+      const limit = km > max ? max : !missing && km < min ? min : null;
+      if (limit != null && significant(km, limit)) return { from, to, km, missing, min, max, limit };
     }
-    if (!automatic.length || !fixed || Math.abs(total - fixed - provisional) < 1e-7) continue;
-    const residual = total - fixed;
+  }
+  return null;
+}
+
+function reconcileSpan(span, bounds, context, trips) {
+  const sources = span.map(cycle => trips.get(cycle.to.id));
+  const board = sources.map(trip => trip?.match ? trip.board.distance : null);
+  if (!board.some(value => value != null)) return;
+  const automatic = span.filter((cycle, i) => board[i] == null);
+  if (automatic.length) {
+    const start = bounds[0], end = bounds.at(-1);
+    const exact = start.min === start.max && end.min === end.max;
+    const lengths = span.map((cycle, i) => board[i] != null ? sources[i].selected.distance : cycle.distance);
+    // Resolve a unique remainder before judging a calendar interpolation.
+    // The interpolation may already have crossed a later board estimate.
+    const single = automatic.length === 1 && automatic[0];
+    const residual = single && exact && single.interpolatedDistance != null
+      ? end.min - start.min - lengths.reduce((sum, length, i) => sum + (board[i] != null ? length : 0), 0)
+      : null;
+    if (residual > 0) lengths[span.indexOf(single)] = residual;
+    const conflict = distanceConflict(bounds, lengths, (a, b) => Math.abs(a - b) > 1e-7);
     for (const cycle of automatic) {
-      if (complete && automatic.length === 1 && residual > 0) {
-        // Keep the original segment proportions for partial purchase costing.
-        cycle.counterDistance = cycle.distance;
-        cycle.distance = residual;
-      } else {
+      if (conflict && cycle.estimated) {
         cycle.reason = 'ambiguous';
         cycle.distance = undefined;
         cycle.estimated = false;
-      }
+      } else if (!conflict && residual > 0 && Math.abs((cycle.distance ?? 0) - residual) > 1e-7) {
+        cycle.counterDistance = cycle.distance;
+        cycle.distance = residual;
+        cycle.reason = undefined;
+        cycle.estimated = true;
+      } else continue;
       if (trips.has(cycle.to.id)) trips.set(cycle.to.id, compareTrip(cycle.to, context, cycle));
     }
   }
+
+  // Warnings compare independent inputs only. Never use an interpolation or
+  // a reconstructed counter as evidence against a dashboard reading.
+  const issue = distanceConflict(bounds, board, distanceDiverges);
+  if (!issue) return;
+  const { from, to, km, missing, min, max, limit } = issue;
+  const qualifier = min === max ? '' : limit === max ? 'au plus ' : 'au moins ';
+  const message = `Du ${formatDate(span[from].from.date)} au ${formatDate(span[to - 1].to.date)}, le tableau de bord indique ${missing ? 'au moins ' : ''}${formatMileage(km)}. Les compteurs indiquent ${qualifier}${formatMileage(limit)}. Vérifiez les distances et les dates.`;
+  for (const trip of sources.slice(from, to)) {
+    if (trip?.match && trip.board.distance != null && !trip.warnings.some(w => w.code === 'counterConflict' || w.code === 'distance')) {
+      trip.warnings.push({ code: 'tankDistance', text: message });
+    }
+  }
+}
+
+function reconcileDistances(context, trips) {
+  let span = [], bounds = [];
+  const finish = () => {
+    if (span.length) reconcileSpan(span, bounds, context, trips);
+    span = []; bounds = [];
+  };
+  for (const interval of context.intervals.values()) {
+    if (interval.reason === 'decrease' || span.at(-1)?.to !== interval.from) finish();
+    if (interval.reason === 'decrease') continue;
+    if (!span.length) bounds.push(fillBounds(interval.from, context));
+    const end = fillBounds(interval.to, context);
+    bounds.push(end);
+    span.push(interval);
+    if (end.min === end.max) finish();
+  }
+  finish();
 }
 
 /** Shared by live form checks, the journal and the statistical views. */

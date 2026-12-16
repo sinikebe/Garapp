@@ -383,10 +383,13 @@ dans une semaine de conduite ne se retrouve pas comptée deux fois.
   du temps écoulé. Ce calcul de consommation ne crée aucun point de compteur.
   Aucune extrapolation par date n’est faite hors de ces bornes.
   Les moyennes qui dépendent d’une distance estimée sont signalées par **≈**.
-- Entre deux pleins avec compteur saisi, si un seul trajet reste à estimer,
+- Si un seul trajet reste à estimer entre deux pleins avec compteur connu,
   Garapp retranche les distances retenues des autres trajets du total observé.
-  Ce solde sert à la consommation uniquement. Si plusieurs interpolations ne
-  se raccordent pas aux distances choisies, elles sont exclues du cumul.
+  Un relevé unique le jour du plein peut aussi servir de borne pour ce calcul.
+  Le solde sert à la consommation uniquement. Les relevés en dehors des dates
+  des pleins limitent les distances possibles. Une interpolation incompatible
+  est écartée. Un écart important entre le cumul des distances de bord et les
+  compteurs déclenche une alerte sans modifier les valeurs choisies.
 - **Prix moyen en €/L** : somme des montants complets connus divisée par la somme
   des litres des mêmes achats. La moyenne est donc pondérée par les litres. Les achats
   sans montant complet, sans litres ou avec un montant négatif sont exclus et signalés

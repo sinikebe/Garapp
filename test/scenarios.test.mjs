@@ -206,6 +206,69 @@ test('one unknown trip takes only the remaining distance between real counters, 
   }
 });
 
+test('a single remainder survives a misleading date and a separate counter on the fill date', () => {
+  for (const source of ['fill', 'vehicle', 'reading']) for (const day of ['02', '06', '09', '10']) {
+    const car = vehicle('chain'), first = record(car, 'before'), gap = record(car, 'gap');
+    gap.date = '2026-03-' + day;
+    delete gap.tripComputer;
+    if (source !== 'fill') first.odometer = null;
+    if (source === 'vehicle') { car.odometer = 32000; car.odometerDate = first.date; }
+    if (source === 'reading') car.records.push({ type: 'reading', id: 'outside', date: first.date, odometer: 32000 });
+    const stats = fuelStatistics(car, options);
+    assert.deepEqual(stats.cycles.map(cycle => cycle.distance), [200, 300, 500]);
+    assert.equal(stats.consumption, 6);
+    assert.equal(stats.cycleDistance, 1000);
+    assert.deepEqual(stats.issues, []);
+    assert.deepEqual(stats.trips.flatMap(trip => trip.warnings), []);
+    assert.deepEqual([...stats.estimates.keys()], ['start']);
+    assert.equal(record(car, 'gap').odometer, null);
+  }
+});
+
+test('outside readings bound the sum without turning a partial period into a known distance', () => {
+  for (const reverse of [false, true]) {
+    const car = vehicle('chain');
+    delete record(car, 'gap').tripComputer;
+    record(car, 'before').odometer = null;
+    car.odometer = 32000; car.odometerDate = '2026-02-28';
+    if (reverse) car.records.reverse();
+    const stats = fuelStatistics(car, options);
+    assert.equal(stats.cycleDistance, 800);
+    assert.deepEqual(stats.issues.map(issue => issue.id), ['gap']);
+    assert.deepEqual(stats.trips.flatMap(trip => trip.warnings), []);
+    assert.equal(distanceColumns(graphData(car, options))[0].value, 1000);
+    car.odometer = 31000;
+    assert.ok(fuelStatistics(car, options).cycleDistance < 2000);
+  }
+});
+
+test('a dashboard total that contradicts real readings is flagged without overriding the choice', () => {
+  for (const km of [100, 300, 300.5, 800]) {
+    const car = vehicle('chain');
+    record(car, 'start').tripComputer.distance = String(km);
+    const stats = fuelStatistics(car, options);
+    assert.equal(stats.cycleDistance, 700 + km);
+    assert.equal(distanceColumns(graphData(car, options))[0].value, 1000);
+    for (const trip of stats.trips) {
+      const issue = trip.warnings.find(w => w.code === 'tankDistance');
+      if (Math.abs(km - 300) < 1) assert.equal(issue, undefined);
+      else assert.match(issue.text, /(?:800|1\s500) km.*1\s000 km/);
+    }
+    if (km === 800) assert.match(recordsMarkup([record(car, 'start')], car), /À vérifier/);
+  }
+});
+
+test('an intermediate reading can rule out a remainder that fits the outer counters', () => {
+  const car = vehicle('chain');
+  delete record(car, 'gap').tripComputer;
+  car.odometerDate = '2026-03-05'; car.odometer = 32300;
+  const stats = fuelStatistics(car, options);
+  assert.deepEqual(stats.cycles.map(cycle => cycle.distance), [300, 500]);
+  assert.deepEqual(stats.issues.map(issue => issue.id), ['gap']);
+  const warning = stats.trips[0].warnings.find(w => w.code === 'tankDistance');
+  assert.match(warning.text, /800 km.*au plus 700 km/);
+});
+
 test('overlapping positive stretches around a decrease cannot inflate calendar distance', () => {
   const car = vehicle('cycle');
   record(car, 'service').odometer = 20500;

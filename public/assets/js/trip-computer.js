@@ -67,6 +67,7 @@ function diverges(a, b, key) {
   return Math.abs(a - b) + 1e-9 >= Math.max(absolute, Math.abs(b) * relative);
 }
 
+export const distanceDiverges = (a, b) => diverges(a, b, 'distance');
 const resetDate = (trip, end) => trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
 
 // Explicit reset counters are useful checks, not observations to interpolate

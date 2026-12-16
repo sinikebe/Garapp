@@ -140,7 +140,7 @@ test('only unambiguous cycles with compatible periods and a plausible counter su
   assert.equal(conflict.startEstimate, undefined);
   const both = [first, link({ distance: '100' }, noStart), link({})];
   assert.equal(estimate(both).value, 1200);
-  assert.deepEqual(codes(check(both)), []);
+  assert.deepEqual(codes(check(both)), ['tankDistance']);
   const consistent = [first, link({ distance: '200' }, noStart), link({})];
   assert.equal(estimate(consistent).value, 1200);
   const rounded = [first, link({ distance: '200.3' }, noStart), link({})];
@@ -148,7 +148,7 @@ test('only unambiguous cycles with compatible periods and a plausible counter su
   assert.deepEqual(codes(check(rounded)), []);
   const reversed = [first, link({ distance: '700' }, noStart), fill('other', '2026-01-05', null, '10'), link({})];
   assert.notEqual(estimate(reversed)?.source, 'dashboard');
-  assert.deepEqual(codes(check(reversed)), []);
+  assert.deepEqual(codes(check(reversed)), ['tankDistance']);
 });
 
 test('a deduction supports partial fill costs and disappears when its source is removed', () => {
