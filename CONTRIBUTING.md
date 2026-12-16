@@ -11,7 +11,9 @@ lorsque possible. Après revue et CI réussie, la fusion dans `dev` ne demande p
 d'accord de production.
 
 `main` accepte uniquement une PR depuis la branche `dev` du même dépôt, après
-test de la preview et accord explicite du responsable pour cette promotion.
+test de la preview et vérification des [conditions de promotion](AGENTS.md).
+L’accord permanent du responsable dépend de la revue indépendante, des
+corrections, des contrôles de sauvegarde et de la validation de la révision.
 Ne pas fusionner de branche de fonctionnalité directement dans `main`, ni
 contourner cette promotion par un push direct.
 

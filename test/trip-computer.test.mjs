@@ -72,11 +72,11 @@ test('a matching trip outranks interpolation and reconstructs the earlier counte
   assert.deepEqual(codes(exact.trips.get('b')), ['consumption', 'distance', 'coasting']);
 });
 
-test('deductions work in either direction without brackets and never cascade through missing counters', () => {
+test('only the previous full tank can receive a deduction and no missing counter is used as an anchor', () => {
   const b = withTrip({ distance: '500,5' }, { ...end, odometer: null });
   const c = withTrip({ distance: '100' }, fill('c', '2026-01-09', null, '10'));
   const forward = fuelPeriods(car([first, b, c]), date);
-  assert.equal(forward.estimates.get('b').value, 1500.5);
+  assert.equal(forward.estimates.has('b'), false);
   assert.equal(forward.estimates.has('c'), false);
   assert.deepEqual(forward.cycles.map(item => item.distance), [500.5, 100]);
   assert.deepEqual(forward.issues, []);
@@ -97,7 +97,7 @@ test('a deliberate interpolation survives backup but cannot manufacture warnings
   assert.equal(trip.selected.consumption, 7.5);
   assert.equal(trip.reference.consumption, 3.75);
   assert.equal(trip.estimated, true);
-  assert.equal(periods.estimates.get('m').source, 'interpolation');
+  assert.equal(periods.estimates.has('m'), false);
   assert.deepEqual(codes(trip), []);
   assert.match(tripDetail(trip), /Estimation/);
   assert.match(recordsMarkup(vehicle.records, vehicle), /≈ 7,5 L/);
@@ -134,13 +134,13 @@ test('only unambiguous cycles with compatible periods and a plausible counter su
     [noStart, link({}), fill('dup', noStart.date, null, '10')],
     [noStart, link({}), { ...first, date: null }],
   ]) assert.equal(estimate(entries), undefined);
-  assert.equal(estimate([noStart, link({ period: 'custom', startDate: noStart.date })]).value, 1200);
+  assert.equal(estimate([noStart, link({ period: 'custom', startDate: noStart.date })]), undefined);
   const conflict = check([noStart, reading('r', '2026-01-05', 1100), link({})]);
   assert.ok(codes(conflict).includes('counterConflict'));
   assert.equal(conflict.startEstimate, undefined);
   const both = [first, link({ distance: '100' }, noStart), link({})];
-  assert.notEqual(estimate(both)?.source, 'dashboard');
-  assert.ok(codes(check(both)).includes('counterConflict'));
+  assert.equal(estimate(both).value, 1200);
+  assert.deepEqual(codes(check(both)), ['tankDistance']);
   const consistent = [first, link({ distance: '200' }, noStart), link({})];
   assert.equal(estimate(consistent).value, 1200);
   const rounded = [first, link({ distance: '200.3' }, noStart), link({})];
@@ -148,7 +148,7 @@ test('only unambiguous cycles with compatible periods and a plausible counter su
   assert.deepEqual(codes(check(rounded)), []);
   const reversed = [first, link({ distance: '700' }, noStart), fill('other', '2026-01-05', null, '10'), link({})];
   assert.notEqual(estimate(reversed)?.source, 'dashboard');
-  assert.ok(codes(check(reversed)).includes('counterConflict'));
+  assert.deepEqual(codes(check(reversed)), ['tankDistance']);
 });
 
 test('a deduction supports partial fill costs and disappears when its source is removed', () => {

@@ -135,8 +135,12 @@ La [CI](../.github/workflows/ci.yml) s'exécute sur les pushes `main` et `dev`, 
 les PR admissibles et lors d'un lancement manuel. Toute PR de changement vise
 `dev` ; après revue et CI verte, elle peut y être fusionnée sans accord de production.
 Une PR vers `main` doit provenir de `dev` dans le même dépôt, après test de la
-preview et accord explicite du responsable pour cette promotion. Une branche de
-fonctionnalité ne doit jamais être fusionnée directement dans `main`.
+preview et vérification des [conditions de promotion](../AGENTS.md).
+Avant chaque livraison, compléter le [garage de test](../test/fixtures/scenarios/README.md)
+pour les nouveaux cas et l’utiliser pour une revue indépendante. Corriger,
+tester et faire relire jusqu’à résolution des anomalies. Vérifier les sauvegardes
+avec les versions antérieures et valider la révision de dev déployée.
+Une branche de fonctionnalité ne doit jamais être fusionnée directement dans `main`.
 Les PR sont vérifiées sans publication. Les protections GitHub doivent rendre ces
 contrôles obligatoires pour empêcher une fusion qui les contournerait.
 

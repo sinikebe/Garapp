@@ -67,12 +67,32 @@ function diverges(a, b, key) {
   return Math.abs(a - b) + 1e-9 >= Math.max(absolute, Math.abs(b) * relative);
 }
 
+export const distanceDiverges = (a, b) => diverges(a, b, 'distance');
+const resetDate = (trip, end) => trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
+
+// Explicit reset counters are useful checks, not observations to interpolate
+// from or plot. Preserve the same period boundaries as the trip comparison.
+function counterChecks(vehicle, groups, date) {
+  const checks = new Map(groups.map(group => [group.date, new Set(group.values)]));
+  for (const record of vehicle.records) {
+    const trip = record.tripComputer;
+    if (trip?.startOdometer == null || trip.period === 'tank' || record.status === 'planned' || !record.date || record.date > date) continue;
+    const start = resetDate(trip, record.date);
+    if (!start || start > record.date) continue;
+    if (!checks.has(start)) checks.set(start, new Set());
+    checks.get(start).add(trip.startOdometer);
+  }
+  return [...checks].map(([date, values]) => ({ date, values: [...values].sort((a, b) => a - b) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function tripContext(vehicle, groups, history, date, intervals, ambiguousDays, undated) {
   const byDate = new Map(groups.map((group, index) => [group.date, { ...group, index }]));
   const fills = history.filter((record) => record.fuel?.fullTank === true);
   const fullAt = new Map(fills.filter((entry) => entry.odometer != null && !ambiguousDays.has(entry.date))
     .map((entry) => [entry.date + '/' + entry.odometer, entry]));
-  return { groups, byDate, fills, capacity: decimal(vehicle.fuelTankCapacity), date, intervals, fullAt, ambiguousDays, undated };
+  const checks = counterChecks(vehicle, groups, date);
+  return { groups, checks, byDate, fills, capacity: decimal(vehicle.fuelTankCapacity), date, intervals, fullAt, ambiguousDays, undated };
 }
 
 // Only a continuous chain of closed tanks measures consumption. A separate
@@ -96,7 +116,7 @@ function stationVolume(record, bounds, context) {
 }
 
 /** A date alone cannot identify a counter when several fills occurred that day. */
-export function tripBounds(record, trip, context, cycle) {
+function tripBounds(record, trip, context, cycle) {
   const { groups, byDate, fills } = context;
   const end = record.date, endGroup = byDate.get(end);
   const endKm = record.odometer ?? (!cycle && endGroup?.values.length === 1 ? endGroup.values[0] : null);
@@ -105,7 +125,7 @@ export function tripBounds(record, trip, context, cycle) {
     && (entry.date < end || entry.date === end && entry.odometer != null && endKm != null && entry.odometer < endKm)) : null;
   // Day/week readings run from the previous day's close or the close seven
   // days before. An explicit reset counter takes priority over that convention.
-  const start = tank ? previous?.date : trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
+  const start = tank ? previous?.date : resetDate(trip, end);
   const startGroup = byDate.get(start);
   const counters = startGroup?.values.filter((value) => start !== end || endKm == null || value < endKm) ?? [];
   const startKm = (tank ? previous?.odometer : trip.startOdometer) ?? (!tank && counters.length === 1 ? counters[0] : null);
@@ -172,7 +192,7 @@ export function compareTrip(record, context, cycle = null) {
   if (!end || end > context.date) warn('end', !end ? 'Date du relevé manquante.' : 'La date du relevé est dans le futur.');
   if (context.ambiguousDays.has(end)) warn('ambiguous', 'Plusieurs ravitaillements sont indissociables à cette date. Vérifiez les compteurs et les doublons.');
   if (context.undated && record.type === 'fuel' && end) warn('undated', 'Un ravitaillement sans date empêche de vérifier les litres de la période.');
-  if (match && cycle.estimateConflict) warn('counterConflict', 'La distance de bord est incompatible avec les autres relevés. Vérifiez la période et les compteurs avant d’estimer le kilométrage manquant.');
+  if (match && context.counterConflicts.has(cycle.from.id)) warn('counterConflict', context.counterConflicts.get(cycle.from.id));
   if (start && end && start > end) warn('dates', 'Le départ est postérieur au relevé. Vérifiez les dates.');
   if (bounds.outOfOrder || measured < 0 || cycle?.reason === 'decrease') warn('order', 'Le compteur recule par rapport aux dates des relevés. Vérifiez le kilométrage et les dates.');
   if (bounds.counters.length > 1 && startKm == null) warn('multiple', 'Plusieurs compteurs correspondent au départ. Précisez le kilométrage de départ.');

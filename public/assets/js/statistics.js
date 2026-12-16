@@ -13,6 +13,26 @@ export function statisticsRange(period = 'all', date = today()) {
   return { period, start: period === 'all' ? null : start.toISOString().slice(0, 10), end: date };
 }
 
+// Mark every counter inside an inversion, even across a long series of
+// readings. This prevents disjoint columns counting the same km twice.
+function markInversions(groups) {
+  let high = -Infinity, low = Infinity;
+  for (const group of groups) {
+    if (group.values[0] < high) group.inconsistent = true;
+    high = Math.max(high, group.values.at(-1));
+  }
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const group = groups[i];
+    if (group.values.at(-1) > low) group.inconsistent = true;
+    low = Math.min(low, group.values[0]);
+  }
+}
+
+export function usableMileageInterval(groups, index) {
+  const from = groups[index - 1], to = groups[index];
+  return !from.inconsistent && !to.inconsistent && from.values.length === 1 && to.values.length === 1 && to.values[0] >= from.values[0];
+}
+
 export function mileageHistory(vehicle, { period = 'all', date = today() } = {}) {
   const range = statisticsRange(period, date);
   const readings = [], omitted = { planned: 0, missingDate: 0, missingOdometer: 0, future: 0, outsidePeriod: 0 };
@@ -36,6 +56,7 @@ export function mileageHistory(vehicle, { period = 'all', date = today() } = {})
     byDate.get(reading.date).push(reading);
   }
   const groups = [...byDate].map(([date, sources]) => ({ date, readings: sources, values: [...new Set(sources.map((reading) => reading.odometer))] }));
+  markInversions(groups);
   const conflicts = groups.filter((group) => group.values.length > 1);
   const decreases = [];
   for (let i = 1; i < groups.length; i++) {

@@ -57,8 +57,8 @@ par l'affichage de la version.
 
 Le workflow Pages actif s’exécute depuis `main` et récupère son outillage depuis
 `main`. Les changements d'outillage rejoignent d'abord `dev`. Après test de la
-preview et accord explicite de promotion, seule une PR depuis `dev` vers `main`
-peut les faire entrer en production ; une branche de fonctionnalité ne cible pas
+preview et vérification des [conditions de promotion](../AGENTS.md), seule
+une PR depuis `dev` vers `main` peut les faire entrer en production. Une branche de fonctionnalité ne cible pas
 `main`. Les deux révisions assemblées doivent avoir une CI de push réussie ;
 le workflow vérifie leurs HEAD avant publication et utilise ces résultats sans
 répéter les suites de tests. Lancer ensuite
