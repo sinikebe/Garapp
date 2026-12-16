@@ -72,7 +72,7 @@ const resetDate = (trip, end) => trip.period === 'custom' ? trip.startDate : end
 
 // Explicit reset counters are useful checks, not observations to interpolate
 // from or plot. Preserve the same period boundaries as the trip comparison.
-export function counterChecks(vehicle, groups, date) {
+function counterChecks(vehicle, groups, date) {
   const checks = new Map(groups.map(group => [group.date, new Set(group.values)]));
   for (const record of vehicle.records) {
     const trip = record.tripComputer;
@@ -91,7 +91,8 @@ export function tripContext(vehicle, groups, history, date, intervals, ambiguous
   const fills = history.filter((record) => record.fuel?.fullTank === true);
   const fullAt = new Map(fills.filter((entry) => entry.odometer != null && !ambiguousDays.has(entry.date))
     .map((entry) => [entry.date + '/' + entry.odometer, entry]));
-  return { groups, byDate, fills, capacity: decimal(vehicle.fuelTankCapacity), date, intervals, fullAt, ambiguousDays, undated };
+  const checks = counterChecks(vehicle, groups, date);
+  return { groups, checks, byDate, fills, capacity: decimal(vehicle.fuelTankCapacity), date, intervals, fullAt, ambiguousDays, undated };
 }
 
 // Only a continuous chain of closed tanks measures consumption. A separate

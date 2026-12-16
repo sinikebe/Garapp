@@ -269,6 +269,28 @@ test('an intermediate reading can rule out a remainder that fits the outer count
   assert.match(warning.text, /800 km.*au plus 700 km/);
 });
 
+test('a reset reading can veto a remainder without becoming an observation or an interpolation anchor', () => {
+  for (const period of ['custom', 'day', 'week']) {
+    const car = vehicle('chain'), gap = record(car, 'gap');
+    gap.date = period === 'week' ? '2026-03-10' : '2026-03-06';
+    gap.tripComputer = { period, startDate: '2026-03-05', startOdometer: 32300, distance: '10' };
+    gap.fuel.litres = '24';
+    const stats = fuelStatistics(car, options);
+    assert.equal(stats.cycleDistance, 800);
+    assert.equal(stats.consumption, 6);
+    assert.deepEqual(stats.issues.map(issue => issue.id), ['gap']);
+    assert.match(stats.trips[0].warnings.find(w => w.code === 'tankDistance').text, /800 km.*au plus 700 km/);
+    assert.deepEqual([...stats.estimates.keys()], ['start']);
+    assert.equal(stats.estimates.get('start').value, 32500);
+    assert.equal(stats.readings.length, 2);
+    assert.equal(graphData(car, options).series.mileage.points.length, 3);
+    const raw = fuelPeriods(car, options.date).tankIntervals.get('gap').interpolatedDistance;
+    gap.tripComputer.startOdometer = 32100;
+    assert.equal(fuelPeriods(car, options.date).tankIntervals.get('gap').interpolatedDistance, raw);
+    assert.equal(fuelStatistics(car, options).cycleDistance, 1000);
+  }
+});
+
 test('overlapping positive stretches around a decrease cannot inflate calendar distance', () => {
   const car = vehicle('cycle');
   record(car, 'service').odometer = 20500;

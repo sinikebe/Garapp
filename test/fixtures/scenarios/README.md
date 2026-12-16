@@ -13,8 +13,8 @@ la main et contrôlés par `node --test test/scenarios.test.mjs`.
 | chain | Seul le plein précédent reçoit 32 500 km. Les trois trajets de 200, 300 et 500 km couvrent 1 000 km pour 60 L. |
 
 Les variantes de `chain` testent aussi le premier compteur sur la fiche véhicule
-le jour du plein ou la veille, une date d’étape décalée, un relevé intermédiaire
-et des cumuls de bord incohérents. Le premier compteur manquant reste inconnu
+le jour du plein ou la veille, une date d’étape décalée, un relevé intermédiaire,
+un compteur de remise à zéro et des cumuls de bord incohérents. Le premier compteur manquant reste inconnu
 même si la distance du trajet peut être estimée pour la consommation.
 
 Pour chaque évolution, ajouter des cas fictifs avec des identifiants stables et

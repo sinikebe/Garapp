@@ -387,8 +387,9 @@ dans une semaine de conduite ne se retrouve pas comptée deux fois.
   Garapp retranche les distances retenues des autres trajets du total observé.
   Un relevé unique le jour du plein peut aussi servir de borne pour ce calcul.
   Le solde sert à la consommation uniquement. Les relevés en dehors des dates
-  des pleins limitent les distances possibles. Une interpolation incompatible
-  est écartée. Un écart important entre le cumul des distances de bord et les
+  des pleins limitent les distances possibles. Les compteurs de remise à zéro
+  servent aussi à vérifier le trajet, sans alimenter la courbe ni l’interpolation.
+  Une interpolation incompatible est écartée. Un écart important entre le cumul des distances de bord et les
   compteurs déclenche une alerte sans modifier les valeurs choisies.
 - **Prix moyen en €/L** : somme des montants complets connus divisée par la somme
   des litres des mêmes achats. La moyenne est donc pondérée par les litres. Les achats

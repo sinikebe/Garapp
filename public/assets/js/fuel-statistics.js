@@ -2,7 +2,7 @@
 import { today, recordCost } from './garage.js';
 import { sumAmounts } from './amounts.js';
 import { mileageHistory, statisticsRange, usableMileageInterval } from './statistics.js';
-import { checkTripSeries, compareTrip, counterChecks, distanceDiverges, tripContext } from './trip-computer.js';
+import { checkTripSeries, compareTrip, distanceDiverges, tripContext } from './trip-computer.js';
 import { formatDate, formatMileage } from './ui-format.js';
 
 const inRange = (date, range) => (!range.start || date >= range.start) && date <= range.end;
@@ -77,14 +77,12 @@ function measureCycleDistance(from, to, groups, estimates) {
 
 // Only the closing fill's own observed counter can anchor the preceding fill.
 // Never chain estimates or promote a time interpolation to an odometer reading.
-function estimateFuelCounters(vehicle, { intervals, groups, date }) {
+function estimateFuelCounters({ intervals, checks }) {
   const estimates = new Map(), counterConflicts = new Map();
-  let checks;
   for (const cycle of intervals.values()) {
     const { from, to } = cycle, trip = to.tripComputer;
     if (trip?.period !== 'tank' || trip.distance == null || from.odometer != null || to.odometer == null) continue;
     const distance = Number(trip.distance), value = to.odometer - distance;
-    checks ??= counterChecks(vehicle, groups, date);
     const conflict = counterConflict(from, to, value, checks, cycle.reason);
     if (conflict) {
       counterConflicts.set(from.id, conflict);
@@ -200,12 +198,14 @@ function estimatedCostSummary(cycles) {
 
 // A unique reading on the fill date also brackets a consumption interval.
 // Earlier and later readings only bound it. Neither becomes a new counter.
-function fillBounds(record, { groups, byDate }) {
-  if (record.odometer != null) return { min: record.odometer, max: record.odometer };
+function fillBounds(record, { checks, byDate }) {
+  if (record.odometer != null) return { min: record.odometer, max: record.odometer, observed: true };
   const same = byDate.get(record.date);
-  if (same) return { min: same.values[0], max: same.values.at(-1) };
-  const before = groups.findLast(group => group.date < record.date);
-  const after = groups.find(group => group.date > record.date);
+  if (same) return { min: same.values[0], max: same.values.at(-1), observed: same.values.length === 1 };
+  // An explicit trip reset can rule out a remainder, but cannot supply one.
+  const before = checks.findLast(group => group.date <= record.date);
+  const after = checks.find(group => group.date >= record.date);
+  if (before && before === after) return { min: before.values[0], max: before.values.at(-1) };
   return { min: before?.values.at(-1) ?? 0, max: after?.values[0] ?? Infinity };
 }
 
@@ -235,7 +235,7 @@ function reconcileSpan(span, bounds, context, trips) {
   const automatic = span.filter((cycle, i) => board[i] == null);
   if (automatic.length) {
     const start = bounds[0], end = bounds.at(-1);
-    const exact = start.min === start.max && end.min === end.max;
+    const exact = start.observed && end.observed;
     const lengths = span.map((cycle, i) => board[i] != null ? sources[i].selected.distance : cycle.distance);
     // Resolve a unique remainder before judging a calendar interpolation.
     // The interpolation may already have crossed a later board estimate.
@@ -275,6 +275,7 @@ function reconcileSpan(span, bounds, context, trips) {
 }
 
 function reconcileDistances(context, trips) {
+  if (!trips.size) return;
   let span = [], bounds = [];
   const finish = () => {
     if (span.length) reconcileSpan(span, bounds, context, trips);
@@ -287,7 +288,7 @@ function reconcileDistances(context, trips) {
     const end = fillBounds(interval.to, context);
     bounds.push(end);
     span.push(interval);
-    if (end.min === end.max) finish();
+    if (end.observed) finish();
   }
   finish();
 }
@@ -342,7 +343,7 @@ export function fuelPeriods(vehicle, date = today()) {
     }
   }
   const context = tripContext(vehicle, readings, history, date, intervals, ambiguousDays, undated), trips = new Map();
-  const { estimates, counterConflicts } = estimateFuelCounters(vehicle, context);
+  const { estimates, counterConflicts } = estimateFuelCounters(context);
   for (const cycle of intervals.values()) {
     const { from, to } = cycle;
     if (cycle.reason === 'decrease' || !estimates.size) continue;
