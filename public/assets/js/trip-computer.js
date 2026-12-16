@@ -96,7 +96,7 @@ function stationVolume(record, bounds, context) {
 }
 
 /** A date alone cannot identify a counter when several fills occurred that day. */
-export function tripBounds(record, trip, context, cycle) {
+function tripBounds(record, trip, context, cycle) {
   const { groups, byDate, fills } = context;
   const end = record.date, endGroup = byDate.get(end);
   const endKm = record.odometer ?? (!cycle && endGroup?.values.length === 1 ? endGroup.values[0] : null);
@@ -172,7 +172,7 @@ export function compareTrip(record, context, cycle = null) {
   if (!end || end > context.date) warn('end', !end ? 'Date du relevé manquante.' : 'La date du relevé est dans le futur.');
   if (context.ambiguousDays.has(end)) warn('ambiguous', 'Plusieurs ravitaillements sont indissociables à cette date. Vérifiez les compteurs et les doublons.');
   if (context.undated && record.type === 'fuel' && end) warn('undated', 'Un ravitaillement sans date empêche de vérifier les litres de la période.');
-  if (match && cycle.estimateConflict) warn('counterConflict', 'La distance de bord est incompatible avec les autres relevés. Vérifiez la période et les compteurs avant d’estimer le kilométrage manquant.');
+  if (match && context.counterConflicts.has(cycle.from.id)) warn('counterConflict', context.counterConflicts.get(cycle.from.id));
   if (start && end && start > end) warn('dates', 'Le départ est postérieur au relevé. Vérifiez les dates.');
   if (bounds.outOfOrder || measured < 0 || cycle?.reason === 'decrease') warn('order', 'Le compteur recule par rapport aux dates des relevés. Vérifiez le kilométrage et les dates.');
   if (bounds.counters.length > 1 && startKm == null) warn('multiple', 'Plusieurs compteurs correspondent au départ. Précisez le kilométrage de départ.');

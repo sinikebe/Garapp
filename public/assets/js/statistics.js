@@ -13,6 +13,15 @@ export function statisticsRange(period = 'all', date = today()) {
   return { period, start: period === 'all' ? null : start.toISOString().slice(0, 10), end: date };
 }
 
+// A backwards step makes both neighbouring counters uncertain. Counting the
+// two positive intervals around it could count the same kilometres twice.
+export function usableMileageInterval(groups, index) {
+  const before = groups[index - 2], from = groups[index - 1], to = groups[index], after = groups[index + 1];
+  return from.values.length === 1 && to.values.length === 1 && to.values[0] >= from.values[0]
+    && (!before || before.values.at(-1) <= from.values[0])
+    && (!after || after.values[0] >= to.values[0]);
+}
+
 export function mileageHistory(vehicle, { period = 'all', date = today() } = {}) {
   const range = statisticsRange(period, date);
   const readings = [], omitted = { planned: 0, missingDate: 0, missingOdometer: 0, future: 0, outsidePeriod: 0 };

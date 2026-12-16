@@ -1,8 +1,9 @@
 /** Fuel costs follow purchase dates; consumption follows complete tank-to-tank cycles. */
 import { today, recordCost } from './garage.js';
 import { sumAmounts } from './amounts.js';
-import { mileageHistory, statisticsRange } from './statistics.js';
-import { checkTripSeries, compareTrip, tripBounds, tripContext } from './trip-computer.js';
+import { mileageHistory, statisticsRange, usableMileageInterval } from './statistics.js';
+import { checkTripSeries, compareTrip, tripContext } from './trip-computer.js';
+import { formatDate, formatMileage } from './ui-format.js';
 
 const inRange = (date, range) => (!range.start || date >= range.start) && date <= range.end;
 const sumKnown = (values) => values.some((value) => value !== null) ? sumAmounts(values) : null;
@@ -65,48 +66,53 @@ function measureCycleDistance(from, to, groups, estimates) {
   return { distance, estimated };
 }
 
-// Use one real counter and one matching trip only. A deduction never becomes
-// an observation for another deduction, an odometer chart or a maintenance alert.
-function estimateFuelCounters(context) {
-  const candidates = new Map();
-  for (const cycle of context.intervals.values()) {
+// Only the closing fill's own observed counter can anchor the preceding fill.
+// Never chain estimates or promote a time interpolation to an odometer reading.
+function estimateFuelCounters({ intervals, groups }) {
+  const estimates = new Map(), counterConflicts = new Map();
+  for (const cycle of intervals.values()) {
     const { from, to } = cycle, trip = to.tripComputer;
-    const distance = Number(trip?.distance);
-    if (!(distance > 0) || (from.odometer == null) === (to.odometer == null)) continue;
-    if (cycle.reason === 'decrease' || !tripBounds(to, trip, context, cycle).match) continue;
+    if (trip?.period !== 'tank' || trip.distance == null || from.odometer != null || to.odometer == null) continue;
+    const distance = Number(trip.distance), value = to.odometer - distance;
+    const conflict = counterConflict(from, to, value, groups, cycle.reason);
+    if (conflict) {
+      counterConflicts.set(from.id, conflict);
+      continue;
+    }
     if (trip.preferInterpolation && cycle.interpolatedDistance != null) continue;
-    const missing = from.odometer == null ? from : to;
-    const value = missing === from ? to.odometer - distance : from.odometer + distance;
-    if (value < 0 || value > 5000000 || context.groups.some(group =>
-      group.date < missing.date && group.values.at(-1) > value || group.date > missing.date && group.values[0] < value)) {
-      cycle.estimateConflict = true;
+    estimates.set(from.id, { value, source: 'dashboard', sourceId: to.id, estimated: true, first: from.date, last: from.date });
+  }
+  return { estimates, counterConflicts };
+}
+
+function counterConflict(from, to, value, groups, reason) {
+  const start = formatDate(from.date), end = formatDate(to.date);
+  if (value < 0) return `Le compteur estimé au ${start} serait négatif (${formatMileage(value)}). Vérifiez la distance de bord du ${end}.`;
+  if (value === to.odometer) return `La distance de bord du ${end} est nulle. Impossible d’estimer le compteur du ${start}.`;
+  const prior = groups.findLast(group => group.date < from.date && group.values.at(-1) > value);
+  const next = groups.find(group => group.date > from.date && group.values[0] < value);
+  const same = groups.find(group => group.date === from.date && group.values.some(km => km !== value));
+  const other = prior ?? next ?? same;
+  if (other) {
+    const km = prior ? prior.values.at(-1) : next ? next.values[0] : same.values.find(km => km !== value);
+    return `Le compteur estimé au ${start} (${formatMileage(value)}) est incompatible avec le relevé du ${formatDate(other.date)} (${formatMileage(km)}). Vérifiez la distance de bord du ${end} et les dates.`;
+  }
+  // Check all operations inside the cycle, including services and the
+  // vehicle's dated reading. A plausible starting value alone is not enough.
+  let previous = null;
+  for (const group of groups) {
+    if (group.date < from.date) continue;
+    if (group.date > to.date) {
+      if (group.values[0] < to.odometer) return `Le compteur du ${end} (${formatMileage(to.odometer)}) dépasse le relevé ultérieur du ${formatDate(group.date)} (${formatMileage(group.values[0])}). Vérifiez les dates.`;
       continue;
     }
-    if (!candidates.has(missing.id)) candidates.set(missing.id, []);
-    candidates.get(missing.id).push({ cycle, value, date: missing.date });
-  }
-  const estimates = new Map();
-  for (const [id, proposals] of candidates) {
-    const { value, date } = proposals[0];
-    // Both neighbouring trips may end at the same missing counter. Allow
-    // for the display rounding of a whole-kilometre odometer.
-    if (proposals.some(entry => Math.abs(entry.value - value) > 1)) {
-      for (const entry of proposals) entry.cycle.estimateConflict = true;
-      continue;
+    if (previous && previous.values.at(-1) > group.values[0]) {
+      return `Le compteur recule entre le ${formatDate(previous.date)} (${formatMileage(previous.values.at(-1))}) et le ${formatDate(group.date)} (${formatMileage(group.values[0])}). Vérifiez les dates.`;
     }
-    estimates.set(id, { value, source: 'dashboard', estimated: true, first: date, last: date });
+    previous = group;
   }
-  // Two missing fills in a row can be reconstructed from opposite sides.
-  // Do not publish a pair that would make the odometer run backwards.
-  for (const { from, to } of context.intervals.values()) {
-    if (estimates.get(from.id)?.value > estimates.get(to.id)?.value) {
-      for (const id of [from.id, to.id]) {
-        estimates.delete(id);
-        for (const entry of candidates.get(id)) entry.cycle.estimateConflict = true;
-      }
-    }
-  }
-  return estimates;
+  if (reason === 'decrease') return `Le compteur recule entre les pleins du ${start} et du ${end}. Vérifiez les relevés intermédiaires.`;
+  return null;
 }
 
 const purchasePrice = (record) => {
@@ -231,23 +237,19 @@ export function fuelPeriods(vehicle, date = today()) {
     }
   }
   const context = tripContext(vehicle, readings, history, date, intervals, ambiguousDays, undated), trips = new Map();
-  const estimates = estimateFuelCounters(context);
+  const { estimates, counterConflicts } = estimateFuelCounters(context);
   for (const cycle of intervals.values()) {
     const { from, to } = cycle;
     if (cycle.reason === 'decrease') continue;
-    if (estimates.get(from.id)?.source === 'dashboard' || estimates.get(to.id)?.source === 'dashboard') {
+    if (estimates.has(from.id) || estimates.has(to.id)) {
       const result = measureCycleDistance(from, to, readings, estimates);
       cycle.reason = result.reason;
       cycle.distance = result.distance;
       cycle.estimated = result.estimated;
     }
-    if (cycle.estimated) {
-      for (const record of [from, to]) {
-        if (record.odometer == null && !estimates.has(record.id)) estimates.set(record.id, counterAt(record, readings));
-      }
-    }
   }
   context.estimates = estimates;
+  context.counterConflicts = counterConflicts;
   for (const record of vehicle.records) {
     if (record.tripComputer) trips.set(record.id, compareTrip(record, context, intervals.get(record.id)));
   }
@@ -264,11 +266,12 @@ export function fuelPeriods(vehicle, date = today()) {
     if (!(distance > 0) || consumption == null) continue;
     const sources = selected && trip.sources;
     const dashboard = !!sources && (sources.distance === 'dashboard' || sources.consumption === 'dashboard'
+      || sources.consumption === 'station' && trip.reference.distance == null
       || sources.consumption === 'reference' && sources.consumed === 'dashboard');
     cycles.push({ ...interval, counterDistance: interval.distance, distance, consumption, dashboard,
       estimated: !!interval.estimated && (!selected || trip.sources.distance !== 'dashboard') });
   }
-  return { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, estimates, tankIntervals: intervals };
+  return { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, estimates, counterConflicts, tankIntervals: intervals };
 }
 
 function consumptionSummary(cycles, distance) {
@@ -281,7 +284,7 @@ function consumptionSummary(cycles, distance) {
 
 export function fuelStatistics(vehicle, { period = 'all', date = today() } = {}) {
   const range = statisticsRange(period, date);
-  const { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, estimates, tankIntervals } = fuelPeriods(vehicle, date);
+  const { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, estimates, counterConflicts, tankIntervals } = fuelPeriods(vehicle, date);
   const records = history.filter((record) => inRange(record.date, range));
   const selectedTrips = [...trips.values()].filter(({ record }) => record.status !== 'planned' && record.date && inRange(record.date, range))
     .sort((a, b) => b.end.localeCompare(a.end) || (b.endKm ?? 0) - (a.endKm ?? 0));
@@ -291,7 +294,7 @@ export function fuelStatistics(vehicle, { period = 'all', date = today() } = {})
   for (let i = 1; i < readings.length; i++) {
     const from = readings[i - 1], to = readings[i];
     if (!inRange(from.date, range) || !inRange(to.date, range)) continue;
-    const valid = from.values.length === 1 && to.values.length === 1 && to.values[0] >= from.values[0];
+    const valid = usableMileageInterval(readings, i);
     intervals.push({ from: from.date, to: to.date, distance: valid ? to.values[0] - from.values[0] : null });
   }
   const dates = [...records.map((record) => record.date), ...intervals.map((interval) => interval.to)].sort();
@@ -330,6 +333,7 @@ export function fuelStatistics(vehicle, { period = 'all', date = today() } = {})
   const price = fuelPrice(records);
   return {
     range, records, buckets, cycles: selectedCycles, issues: issues.filter((issue) => inRange(issue.date, range)), undated, future,
+    readings, estimates, counterConflicts,
     theoreticalTankCapacity, effectiveTankCapacity: effectiveTankCapacity || null,
     ...estimatedCostSummary(selectedCycles),
     estimatedCycles: selectedCycles.filter((cycle) => cycle.estimated).length,

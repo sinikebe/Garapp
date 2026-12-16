@@ -234,8 +234,11 @@ mesures calculées sur l’historique. Les dépenses conservent le périmètre c
 au-dessus du graphique. Les indicateurs mensuels sont placés en fin de mois.
 Les fiches prévues, futures, sans date ou à la corbeille restent exclues.
 
-Une opération avec un compteur connu apparaît par un losange sur la piste du
-compteur. Le bandeau inférieur affiche aussi les opérations sans compteur, à
+Une opération avec un compteur saisi ou estimé apparaît par un losange sur la
+piste du compteur. Un losange en pointillé indique un compteur estimé à partir
+de la distance de bord du plein suivant. Sélectionnez sa date pour consulter
+les deux pleins. La courbe et les colonnes qui utilisent cette estimation sont
+signalées en pointillé. Le bandeau inférieur affiche aussi les opérations sans compteur, à
 leur date réelle. Un repère unique ouvre la fiche ; un groupe chiffré donne
 accès aux opérations du même jour. Le sélecteur **Valeurs et opérations à consulter**
 permet aussi la consultation au clavier, avec les valeurs exactes et les sources.
@@ -365,15 +368,20 @@ dans une semaine de conduite ne se retrouve pas comptée deux fois.
   partiels inclus, jusqu'au plein complet suivant, divisés par la distance du cycle,
   puis multipliés par 100. Le volume du plein initial ne fait pas partie du cycle.
   La moyenne est pondérée par les distances et suppose que tous les ajouts sont saisis.
-- **Compteur estimé**. Si la distance de bord couvre exactement le trajet entre
-  les deux pleins, Garapp la soustrait au compteur final pour estimer le départ,
-  ou l’ajoute au compteur initial pour estimer l’arrivée. Le journal et la fiche
-  indiquent **≈**, la valeur estimée et son origine. Le champ reste vide pour
-  accueillir un futur relevé. Avec deux compteurs manquants, la distance de
-  bord reste utilisable sans inventer de point de départ.
+- L’option **Depuis le dernier plein complet** permet de déduire le compteur
+  manquant du plein complet précédent. Garapp soustrait la distance de bord au
+  compteur saisi au plein final. Les appoints ne changent pas le point de départ.
+  Le journal, la fiche et les graphiques indiquent **≈** et la provenance.
+  Le champ reste vide pour accueillir un futur relevé. Un compteur déduit ne
+  permet pas de déduire celui d’un autre plein. Les autres périodes, même avec
+  des dates identiques, ne créent aucun point estimé.
+- Si le résultat contredit un relevé antérieur ou ultérieur, Garapp signale
+  l’incohérence et exclut le point de la courbe et des distances par période.
+  Corriger la date, la distance ou le compteur recalcule immédiatement le résultat.
 - **Interpolation**. En dernier recours, Garapp peut estimer un compteur entre
   les deux relevés datés valides les plus proches qui l’encadrent, au prorata
-  du temps écoulé. Aucune extrapolation par date n’est faite hors de ces bornes.
+  du temps écoulé. Ce calcul de consommation ne crée aucun point de compteur.
+  Aucune extrapolation par date n’est faite hors de ces bornes.
   Les moyennes qui dépendent d’une distance estimée sont signalées par **≈**.
 - **Prix moyen en €/L** : somme des montants complets connus divisée par la somme
   des litres des mêmes achats. La moyenne est donc pondérée par les litres. Les achats

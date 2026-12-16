@@ -1,6 +1,6 @@
 /** Read-only chart data. Each measure keeps its own unit and historical rules. */
 import { today, typeLabel } from './garage.js';
-import { mileageHistory, spendingHistory, statisticsRange, chartScale } from './statistics.js';
+import { spendingHistory, statisticsRange, chartScale, usableMileageInterval } from './statistics.js';
 import { fuelStatistics } from './fuel-statistics.js';
 import { sumAmounts, formatExactAmount } from './amounts.js';
 
@@ -31,13 +31,28 @@ export function graphOperations(vehicle, options = {}) {
     .toSorted((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
 
+// Merge only validated tank-to-tank projections into the chart. Real readings
+// on the same day keep their exact status and are never counted a second time.
+function graphMileage({ readings, estimates }) {
+  const days = new Map(readings.map(group => [group.date, group]));
+  for (const [id, estimate] of estimates) {
+    const { first: date, value, sourceId } = estimate;
+    const group = days.get(date);
+    const reading = { id, date, odometer: value, source: 'record', estimated: true, sourceId };
+    days.set(date, group ? { ...group, readings: [...group.readings, reading] }
+      : { date, values: [value], readings: [reading], estimated: true });
+  }
+  return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function graphData(vehicle, options = {}) {
   const date = options.date ?? today(), range = statisticsRange(options.period, date);
   const operations = graphOperations(vehicle, { ...options, date });
-  const mileage = mileageHistory(vehicle, { ...options, date });
   const spending = spendingHistory(vehicle, { ...options, date });
   const fuel = fuelStatistics(vehicle, { ...options, date });
-  const candidates = [...operations.map((record) => record.date), ...mileage.groups.map((group) => group.date)];
+  const distanceReadings = graphMileage(fuel);
+  const mileage = distanceReadings.filter(group => !range.start || group.date >= range.start);
+  const candidates = [...operations.map((record) => record.date), ...mileage.map((group) => group.date)];
   const start = range.start ?? candidates.toSorted()[0] ?? date;
   const end = range.start ? date : candidates.toSorted().at(-1) ?? date;
   const months = [];
@@ -57,9 +72,9 @@ export function graphData(vehicle, options = {}) {
     costs.get(key).push(entry);
   }
   const series = Object.fromEntries(GRAPH_MEASURES.map((measure) => [measure.key, { ...measure, points: [] }]));
-  series.mileage.points = mileage.groups.map((group) => ({
+  series.mileage.points = mileage.map((group) => ({
     date: group.date, values: group.values, readings: group.readings, label: group.date,
-    warning: group.values.length !== 1,
+    warning: group.values.length !== 1, estimated: !!group.estimated, dashboard: !!group.estimated,
   }));
   series.litres.points = operations.filter((record) => record.type === 'fuel').map((record) => ({
     date: record.date, values: valuesOf(record.fuel?.litres == null ? null : Number(record.fuel.litres)),
@@ -87,7 +102,9 @@ export function graphData(vehicle, options = {}) {
   const typeCounts = new Map();
   for (const record of operations) typeCounts.set(record.type, (typeCounts.get(record.type) ?? 0) + 1);
   const result = { range, start, end: months.length ? graphPointDate(months.at(-1), date) : end, series, operations,
-    distanceReadings: mileageHistory(vehicle, { date }).groups,
+    distanceReadings, estimates: fuel.estimates, counterConflicts: fuel.counterConflicts,
+    // A clipped interval can still depend on a reading outside the visible range.
+    readingSources: new Map(vehicle.records.map(record => [record.id, record])),
     expenses: spending.records,
     types: [...typeCounts].map(([key, count]) => ({ key, label: typeLabel(key), count })),
     omitted: vehicle.records.length - operations.length,
@@ -118,10 +135,10 @@ export function distanceColumns(data, grouping = 'year', first = data.start, las
       const left = from.date > start ? from.date : start, right = to.date < end ? to.date : end;
       if (right <= left) continue;
       for (const reading of [...from.readings, ...to.readings]) readings.set(`${reading.source}:${reading.id}`, reading);
-      if (from.values.length !== 1 || to.values.length !== 1 || to.values[0] < from.values[0]) { issues++; continue; }
+      if (!usableMileageInterval(groups, n)) { issues++; continue; }
       const days = graphDay(right) - graphDay(left), duration = graphDay(to.date) - graphDay(from.date);
       value += (to.values[0] - from.values[0]) * days / duration; observed += days; known++;
-      estimated ||= left !== from.date || right !== to.date;
+      estimated ||= !!from.estimated || !!to.estimated || left !== from.date || right !== to.date;
     }
     if (known || issues) columns.push({ key, start, end, date: end, value: known ? value : null, estimated, issues,
       partial: start !== periodStart || end !== periodEnd || observed < graphDay(end) - graphDay(start),
@@ -163,6 +180,7 @@ export function graphLayout(data, { measures = GRAPH_MEASURES.map((measure) => m
   const eventTop = 32 + lanes.length * laneHeight;
   const distanceScale = chartScale(columns.filter((column) => column.value !== null).map((column) => column.value), { height: 140, top: 32, bottom: 0 }, { nonnegative: true, includeZero: true });
   return { first, last, left, right, width, x, lanes, operations, eventTop, height: eventTop + 94, columns, distanceScale, grouping,
+    estimates: data.estimates, counterConflicts: data.counterConflicts,
     dates: [...new Set([...operations.map((record) => record.date), ...columns.map((column) => column.date), ...lanes.flatMap((lane) => lane.points.filter((point) => point.values.length).map((point) => point.date))])].toSorted(),
   };
 }

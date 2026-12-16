@@ -333,10 +333,11 @@ estimations : elles supposent que chaque achat a été enregistré, un réservoi
 homogène, et une consommation constante par kilomètre entre les pleins complets.
 
 Si les deux pleins portent leur compteur, la distance du cycle est leur différence.
-Sinon, la distance de bord qui couvre ce cycle est prioritaire. À partir d’un
-seul compteur réel, Garapp peut retrouver le compteur manquant par addition
-ou soustraction. Cette estimation sert aussi aux cycles voisins qui partagent
-ce plein. Elle ne sert jamais à déduire un second compteur ni à vérifier la
+Sinon, la distance de bord qui couvre ce cycle est prioritaire. Seul un relevé
+`tank` au plein complet final, avec un compteur saisi, permet de déduire par
+soustraction le compteur manquant du plein complet précédent. Si la chronologie
+est cohérente, le journal et les graphiques peuvent utiliser cette estimation.
+Elle ne sert jamais à déduire un second compteur ni à vérifier la
 mesure de bord dont elle provient. Si la distance reste inconnue, Garapp peut
 interpoler entre des relevés datés valides, sans extrapolation temporelle.
 Ces estimations restent des résultats de lecture, sans ajout de compteur au

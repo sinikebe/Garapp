@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseGarage } from '../public/assets/js/garage.js';
+import { backupBlob, readBackupFile } from '../public/assets/js/backups.js';
+import { mileageHistory } from '../public/assets/js/statistics.js';
+import { fuelPeriods, fuelStatistics } from '../public/assets/js/fuel-statistics.js';
+import { graphData, graphLayout, distanceColumns } from '../public/assets/js/graph-data.js';
+import { explorerSelection, explorerSvg, graphOperationMarkers } from '../public/assets/js/graph-view.js';
+import { recordsMarkup } from '../public/assets/js/overview-view.js';
+import { mountTripEditor } from '../public/assets/js/trip-view.js';
+
+const read = name => readFileSync(new URL('./fixtures/scenarios/' + name, import.meta.url), 'utf8');
+const raw = read('garage.json'), expected = JSON.parse(read('expected.json'));
+const options = { date: expected.date };
+const vehicle = id => parseGarage(raw).vehicles.find(item => item.id === id);
+const record = (car, id) => car.records.find(item => item.id === id);
+const distances = columns => Object.fromEntries(columns.map(column => [column.key, column.value]));
+
+test('portable scenarios preserve source values through calculations and exports', async () => {
+  const { garage } = await readBackupFile(new File([raw], 'garage.json'));
+  const original = structuredClone(garage);
+  assert.deepEqual(garage.vehicles.map(car => car.id).sort(), Object.keys(expected.vehicles).sort());
+  for (const car of garage.vehicles) {
+    graphData(car, options);
+    recordsMarkup(car.records, car);
+  }
+  assert.deepEqual(garage, original);
+  assert.deepEqual((await readBackupFile(backupBlob(garage))).garage, original);
+  assert.equal(record(garage.vehicles[0], 'start').odometer, null);
+});
+
+for (const [id, wanted] of Object.entries(expected.vehicles)) {
+  test(`scenario ${id} · derived readings, conflicts and graph stay consistent in either input order`, () => {
+    const car = vehicle(id);
+    for (const records of [car.records, car.records.toReversed()]) {
+      const current = { ...car, records }, data = graphData(current, options);
+      const periods = fuelPeriods(current, options.date);
+      assert.deepEqual(Object.fromEntries([...periods.estimates].map(([key, item]) => [key, item.value])), wanted.estimates);
+      assert.deepEqual([...periods.counterConflicts.keys()].sort(), wanted.conflicts);
+      const points = data.series.mileage.points.filter(point => point.estimated);
+      assert.deepEqual(points.map(point => point.values[0]), Object.values(wanted.estimates));
+      for (const key of wanted.conflicts) {
+        assert.ok(periods.trips.get('end').warnings.some(w => w.code === 'counterConflict'));
+        const date = record(car, key).date;
+        assert.ok(!points.some(point => point.date === date));
+        assert.match(explorerSelection(data, graphLayout(data), date), /Estimation incohérente/);
+        assert.match(recordsMarkup([record(car, key)], car), /Estimation incohérente/);
+      }
+      if (wanted.monthlyKm) assert.deepEqual(distances(distanceColumns(data, 'month')), wanted.monthlyKm);
+      if (wanted.yearlyKm) assert.deepEqual(distances(distanceColumns(data)), wanted.yearlyKm);
+      const stats = fuelStatistics(current, options);
+      if (wanted.consumption != null) assert.equal(stats.consumption, wanted.consumption);
+      if (wanted.costPerKm != null) assert.equal(stats.estimatedCostPerKm, wanted.costPerKm);
+    }
+  });
+}
+
+test('an estimated point has a marker, both sources, dashed segments and labelled distance columns', () => {
+  const car = vehicle('cycle'), data = graphData(car, options), date = record(car, 'start').date;
+  assert.ok(!mileageHistory(car, options).groups.some(group => group.date === date));
+  const layout = graphLayout(data, { measures: ['mileage', 'distance'], grouping: 'month' });
+  assert.deepEqual(layout.columns.map(one => one.estimated), [true, true, false]);
+  assert.match(graphOperationMarkers(layout, layout.lanes[0]), /explorer-operation is-estimated[^>]+data-record="start"/);
+  assert.equal(explorerSvg(layout).match(/class="explorer-line is-estimated"/g)?.length, 2);
+  const detail = explorerSelection(data, layout, date);
+  assert.match(detail, /≈ 20\s000 km/);
+  assert.match(detail, /distance de bord/);
+  assert.match(detail, /data-record="start"/);
+  assert.match(detail, /data-record="end"/);
+  const filtered = graphLayout(data, { measures: ['mileage'], hiddenTypes: ['fuel'] });
+  assert.doesNotMatch(graphOperationMarkers(filtered, filtered.lanes[0]), /data-record="start"/);
+  assert.ok(filtered.lanes[0].points.some(point => point.date === date && point.estimated));
+  assert.equal(distanceColumns(data, 'year', date, '2026-01-01')[0].value, 400);
+  const alone = graphLayout(data, { measures: ['distance'], grouping: 'month' });
+  assert.match(explorerSvg(alone), /class="explorer-bar is-estimated"/);
+});
+
+test('only an explicit tank interval with a recorded final counter can add a graph point', () => {
+  for (const change of [
+    ({ tripComputer }) => { tripComputer.period = 'day'; },
+    ({ tripComputer }) => { tripComputer.period = 'week'; },
+    ({ tripComputer }) => { tripComputer.period = 'custom'; tripComputer.startDate = '2025-12-01'; },
+    ({ tripComputer }) => { tripComputer.preferInterpolation = true; },
+    end => { end.status = 'planned'; }, end => { end.odometer = null; },
+    end => { end.date = '2026-04-01'; }, end => { end.fuel.fullTank = false; },
+  ]) {
+    const car = vehicle('cycle');
+    change(record(car, 'end'));
+    assert.ok(!graphData(car, options).series.mileage.points.some(point => point.estimated));
+  }
+  const car = vehicle('cycle');
+  record(car, 'start').odometer = 20030;
+  const point = graphData(car, options).series.mileage.points.find(point => point.date === '2025-12-01');
+  assert.deepEqual(point.values, [20030]);
+  assert.equal(point.estimated, false);
+});
+
+test('a same-day reading cannot be obscured, and fixing a conflict restores the projection', () => {
+  const car = vehicle('prior'), start = record(car, 'start');
+  let periods = fuelPeriods(car, options.date);
+  assert.match(periods.counterConflicts.get('start'), /5\s000.*2 janv. 2026.*5\s100/);
+  record(car, 'before').odometer = 4900;
+  periods = fuelPeriods(car, options.date);
+  assert.equal(periods.counterConflicts.size, 0);
+  assert.equal(periods.estimates.get('start').value, 5000);
+  car.odometerDate = start.date; car.odometer = 5010;
+  assert.equal(fuelPeriods(car, options.date).estimates.size, 0);
+  car.odometer = 5000;
+  const points = graphData(car, options).series.mileage.points.filter(point => point.date === start.date);
+  assert.equal(points.length, 1);
+  assert.equal(points[0].estimated, false);
+});
+
+test('a backwards step inside the cycle or after the final counter disqualifies the projection', () => {
+  const car = vehicle('cycle');
+  record(car, 'service').odometer = 20500;
+  const data = graphData(car, options);
+  assert.equal(data.estimates.size, 0);
+  assert.match(data.counterConflicts.get('start'), /20\s500.*20\s400/);
+  assert.ok(distanceColumns(data, 'month').every(column => column.value == null && column.issues));
+  assert.equal(fuelStatistics(car, options).distance, null);
+  record(car, 'service').odometer = 20200;
+  car.odometer = 20500; car.odometerDate = '2026-01-30';
+  const periods = fuelPeriods(car, options.date);
+  assert.equal(periods.estimates.size, 0);
+  assert.match(periods.counterConflicts.get('start'), /20\s700.*20\s500/);
+  assert.ok(periods.trips.get('end').warnings.some(w => w.code === 'counterConflict'));
+});
+
+test('an explicit station average stays consistent even with an interpolated distance choice', () => {
+  const car = vehicle('cycle');
+  record(car, 'service').odometer = 20395;
+  const trip = record(car, 'end').tripComputer;
+  trip.preferInterpolation = true;
+  trip.consumptionSource = 'station';
+  const stats = fuelStatistics(car, options);
+  assert.equal(stats.cycles[0].distance, 635);
+  assert.equal(stats.trips[0].selected.consumption, 6);
+  assert.equal(stats.consumption, 6);
+  assert.equal(stats.buckets.at(-1).consumption, 6);
+  assert.deepEqual(graphData(car, options).series.consumption.points.at(-1).values, [6]);
+});
+
+test('a clipped distance retains both full tanks when the estimated starting point is outside the window', () => {
+  const car = vehicle('cycle');
+  record(car, 'service').odometer = null;
+  record(car, 'partial').odometer = null;
+  const data = graphData(car, { date: '2026-12-16', period: '12m' });
+  const layout = graphLayout(data, { measures: ['distance'], grouping: 'month' });
+  const detail = explorerSelection(data, layout, '2026-02-01');
+  assert.ok(!data.operations.some(record => record.id === 'start'));
+  assert.match(detail, /data-record="start"/);
+  assert.match(detail, /data-record="end"/);
+  assert.match(detail, /estimé \(distance de bord\)/);
+  assert.doesNotMatch(detail, /data-record="planned"/);
+});
+
+test('temporary input gaps and unrelated edits preserve explicit sources', () => {
+  const car = vehicle('cycle'), end = record(car, 'end');
+  const node = () => ({ value: '', parentElement: {}, classList: { toggle() {} } });
+  const panel = { ...node(), querySelector: node, contains: () => true, addEventListener() {} };
+  const fields = {};
+  const elements = { namedItem: name => fields[name] ??= node() };
+  for (const [name, value] of Object.entries({ status: 'done', date: end.date, odometer: '20700', litres: '30', totalAmount: '60', fullTank: 'true' })) {
+    elements[name] = { name, value };
+  }
+  for (const key of ['Consumption', 'Consumed', 'Distance']) {
+    const name = 'trip' + key + 'Source';
+    const options = ['reference', 'dashboard', key === 'Consumption' ? 'station' : 'interpolation'].map(value => ({ value }));
+    fields[name] = { name, options, get selectedOptions() { return options.filter(option => option.value === this.value); } };
+  }
+  let input;
+  const form = { id: 'fuel-form', elements, querySelector: key => key === '[data-trip-panel]' ? panel : node(),
+    addEventListener: (name, fn) => { if (name === 'input') input = fn; } };
+  const editor = mountTripEditor(form, () => car);
+  const change = (target, value) => { target.value = value; input({ target }); };
+  editor.reset(end);
+  change(fields.tripDistanceSource, 'interpolation');
+  change(elements.odometer, '');
+  assert.equal(editor.apply({}).tripComputer.preferInterpolation, true);
+  change(elements.odometer, '20700');
+  assert.equal(fields.tripDistanceSource.value, 'interpolation');
+  assert.equal(editor.apply({}).tripComputer.preferInterpolation, true);
+  change(fields.tripDistanceSource, 'dashboard');
+  change(fields.tripDistance, '');
+  assert.equal(editor.apply({}).tripComputer.distanceSource, 'reference');
+  change(fields.tripDistance, '700');
+  assert.equal(fields.tripDistanceSource.value, 'dashboard');
+  assert.equal(editor.apply({}).tripComputer.distanceSource, 'dashboard');
+});
