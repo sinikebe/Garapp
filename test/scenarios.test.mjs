@@ -167,6 +167,25 @@ test('a manual interpolation retains its label when a neighbouring estimate inva
   assert.equal(graphData(car, options).series.consumption.points.at(-1).estimated, true);
 });
 
+test('a calendar interpolation cannot cross a later deduction or count a stretch twice', () => {
+  const car = vehicle('chain');
+  delete record(car, 'gap').tripComputer;
+  delete record(car, 'start').tripComputer;
+  record(car, 'end').tripComputer.distance = '800';
+  const stats = fuelStatistics(car, options);
+  assert.equal(stats.estimates.get('start').value, 32200);
+  assert.equal(stats.estimates.has('gap'), false);
+  assert.deepEqual(stats.cycles.map(cycle => cycle.to.id), ['end']);
+  assert.equal(stats.cycleDistance, 800);
+  assert.equal(stats.consumption, 3.75);
+  assert.equal(distanceColumns(graphData(car, options))[0].value, 1000);
+  assert.deepEqual(stats.issues.map(issue => issue.id), ['gap', 'start']);
+  for (let distance = 25; distance <= 1000; distance += 25) {
+    record(car, 'end').tripComputer.distance = String(distance);
+    assert.ok(fuelStatistics(car, options).cycleDistance <= 1000 + 1e-8);
+  }
+});
+
 test('overlapping positive stretches around a decrease cannot inflate calendar distance', () => {
   const car = vehicle('cycle');
   record(car, 'service').odometer = 20500;

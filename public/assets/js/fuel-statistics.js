@@ -43,8 +43,17 @@ function counterAt(record, groups, estimates) {
   if (before.values.length !== 1 || after.values.length !== 1 || after.values[0] < before.values[0]) return { reason: 'ambiguous' };
   const elapsed = day(after.date) - day(before.date);
   const portion = elapsed ? (day(record.date) - day(before.date)) / elapsed : 0;
+  const value = before.values[0] + (after.values[0] - before.values[0]) * portion;
+  // Reject a time interpolation that crosses a validated counter, even when
+  // the conflicting fill is in a later cycle. Never interpolate from it.
+  for (const estimate of estimates?.values() ?? []) {
+    if (estimate.first < before.date || estimate.first > after.date) continue;
+    if (estimate.first < record.date && estimate.value > value || estimate.first > record.date && estimate.value < value) {
+      return { reason: 'ambiguous' };
+    }
+  }
   return {
-    value: before.values[0] + (after.values[0] - before.values[0]) * portion,
+    value,
     estimated: true, source: 'interpolation', first: before.date, last: after.date,
   };
 }
@@ -242,8 +251,8 @@ export function fuelPeriods(vehicle, date = today()) {
   const { estimates, counterConflicts } = estimateFuelCounters(vehicle, context);
   for (const cycle of intervals.values()) {
     const { from, to } = cycle;
-    if (cycle.reason === 'decrease') continue;
-    if (estimates.has(from.id) || estimates.has(to.id)) {
+    if (cycle.reason === 'decrease' || !estimates.size) continue;
+    if (from.odometer == null || to.odometer == null) {
       const result = measureCycleDistance(from, to, readings, estimates);
       cycle.reason = result.reason;
       cycle.distance = result.distance;
