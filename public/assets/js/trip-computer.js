@@ -67,6 +67,24 @@ function diverges(a, b, key) {
   return Math.abs(a - b) + 1e-9 >= Math.max(absolute, Math.abs(b) * relative);
 }
 
+const resetDate = (trip, end) => trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
+
+// Explicit reset counters are useful checks, not observations to interpolate
+// from or plot. Preserve the same period boundaries as the trip comparison.
+export function counterChecks(vehicle, groups, date) {
+  const checks = new Map(groups.map(group => [group.date, new Set(group.values)]));
+  for (const record of vehicle.records) {
+    const trip = record.tripComputer;
+    if (trip?.startOdometer == null || trip.period === 'tank' || record.status === 'planned' || !record.date || record.date > date) continue;
+    const start = resetDate(trip, record.date);
+    if (!start || start > record.date) continue;
+    if (!checks.has(start)) checks.set(start, new Set());
+    checks.get(start).add(trip.startOdometer);
+  }
+  return [...checks].map(([date, values]) => ({ date, values: [...values].sort((a, b) => a - b) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function tripContext(vehicle, groups, history, date, intervals, ambiguousDays, undated) {
   const byDate = new Map(groups.map((group, index) => [group.date, { ...group, index }]));
   const fills = history.filter((record) => record.fuel?.fullTank === true);
@@ -105,7 +123,7 @@ function tripBounds(record, trip, context, cycle) {
     && (entry.date < end || entry.date === end && entry.odometer != null && endKm != null && entry.odometer < endKm)) : null;
   // Day/week readings run from the previous day's close or the close seven
   // days before. An explicit reset counter takes priority over that convention.
-  const start = tank ? previous?.date : trip.period === 'custom' ? trip.startDate : end ? dateBefore(end, trip.period === 'day' ? 1 : 7) : null;
+  const start = tank ? previous?.date : resetDate(trip, end);
   const startGroup = byDate.get(start);
   const counters = startGroup?.values.filter((value) => start !== end || endKm == null || value < endKm) ?? [];
   const startKm = (tank ? previous?.odometer : trip.startOdometer) ?? (!tank && counters.length === 1 ? counters[0] : null);

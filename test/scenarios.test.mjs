@@ -142,6 +142,43 @@ test('an explicit station average stays consistent even with an interpolated dis
   assert.deepEqual(graphData(car, options).series.consumption.points.at(-1).values, [6]);
 });
 
+test('a later trip reset is checked without adding it to the chart or interpolation history', () => {
+  for (const period of ['custom', 'day', 'week']) {
+    const car = vehicle('cycle');
+    const service = record(car, 'service');
+    service.type = 'reading';
+    service.tripComputer = { period, startDate: '2025-12-10', startOdometer: 19950, distance: '250' };
+    const data = graphData(car, options);
+    assert.match(data.counterConflicts.get('start'), /19\s950/);
+    assert.equal(data.estimates.size, 0);
+    assert.ok(!data.distanceReadings.some(group => group.values.includes(19950)));
+    service.status = 'planned';
+    assert.equal(graphData(car, options).estimates.get('start').value, 20000);
+  }
+});
+
+test('a manual interpolation retains its label when a neighbouring estimate invalidates the default', () => {
+  const car = vehicle('chain');
+  record(car, 'start').tripComputer.preferInterpolation = true;
+  record(car, 'end').tripComputer.distance = '800';
+  const stats = fuelStatistics(car, options);
+  assert.equal(stats.estimatedCycles, 1);
+  assert.equal(stats.buckets.at(-1).estimatedCycles, 1);
+  assert.equal(graphData(car, options).series.consumption.points.at(-1).estimated, true);
+});
+
+test('overlapping positive stretches around a decrease cannot inflate calendar distance', () => {
+  const car = vehicle('cycle');
+  record(car, 'service').odometer = 20500;
+  record(car, 'partial').odometer = 19910;
+  car.records.push({ ...record(car, 'before'), id: 'early', date: '2025-11-25', odometer: 20200 },
+    { ...record(car, 'before'), id: 'late', date: '2026-01-02', odometer: 19915 });
+  assert.equal(fuelStatistics(car, options).distance, null);
+  const data = graphData(car, options);
+  assert.ok(distanceColumns(data, 'month').every(column => column.value == null && column.issues));
+  assert.equal(data.series.mileage.points.filter(point => point.warning).length, 4);
+});
+
 test('a clipped distance retains both full tanks when the estimated starting point is outside the window', () => {
   const car = vehicle('cycle');
   record(car, 'service').odometer = null;

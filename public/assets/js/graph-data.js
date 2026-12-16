@@ -74,7 +74,7 @@ export function graphData(vehicle, options = {}) {
   const series = Object.fromEntries(GRAPH_MEASURES.map((measure) => [measure.key, { ...measure, points: [] }]));
   series.mileage.points = mileage.map((group) => ({
     date: group.date, values: group.values, readings: group.readings, label: group.date,
-    warning: group.values.length !== 1, estimated: !!group.estimated, dashboard: !!group.estimated,
+    warning: group.values.length !== 1 || !!group.inconsistent, estimated: !!group.estimated, dashboard: !!group.estimated,
   }));
   series.litres.points = operations.filter((record) => record.type === 'fuel').map((record) => ({
     date: record.date, values: valuesOf(record.fuel?.litres == null ? null : Number(record.fuel.litres)),

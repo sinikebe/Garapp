@@ -2,7 +2,7 @@
 import { today, recordCost } from './garage.js';
 import { sumAmounts } from './amounts.js';
 import { mileageHistory, statisticsRange, usableMileageInterval } from './statistics.js';
-import { checkTripSeries, compareTrip, tripContext } from './trip-computer.js';
+import { checkTripSeries, compareTrip, counterChecks, tripContext } from './trip-computer.js';
 import { formatDate, formatMileage } from './ui-format.js';
 
 const inRange = (date, range) => (!range.start || date >= range.start) && date <= range.end;
@@ -68,13 +68,15 @@ function measureCycleDistance(from, to, groups, estimates) {
 
 // Only the closing fill's own observed counter can anchor the preceding fill.
 // Never chain estimates or promote a time interpolation to an odometer reading.
-function estimateFuelCounters({ intervals, groups }) {
+function estimateFuelCounters(vehicle, { intervals, groups, date }) {
   const estimates = new Map(), counterConflicts = new Map();
+  let checks;
   for (const cycle of intervals.values()) {
     const { from, to } = cycle, trip = to.tripComputer;
     if (trip?.period !== 'tank' || trip.distance == null || from.odometer != null || to.odometer == null) continue;
     const distance = Number(trip.distance), value = to.odometer - distance;
-    const conflict = counterConflict(from, to, value, groups, cycle.reason);
+    checks ??= counterChecks(vehicle, groups, date);
+    const conflict = counterConflict(from, to, value, checks, cycle.reason);
     if (conflict) {
       counterConflicts.set(from.id, conflict);
       continue;
@@ -237,7 +239,7 @@ export function fuelPeriods(vehicle, date = today()) {
     }
   }
   const context = tripContext(vehicle, readings, history, date, intervals, ambiguousDays, undated), trips = new Map();
-  const { estimates, counterConflicts } = estimateFuelCounters(context);
+  const { estimates, counterConflicts } = estimateFuelCounters(vehicle, context);
   for (const cycle of intervals.values()) {
     const { from, to } = cycle;
     if (cycle.reason === 'decrease') continue;
@@ -269,7 +271,7 @@ export function fuelPeriods(vehicle, date = today()) {
       || sources.consumption === 'station' && trip.reference.distance == null
       || sources.consumption === 'reference' && sources.consumed === 'dashboard');
     cycles.push({ ...interval, counterDistance: interval.distance, distance, consumption, dashboard,
-      estimated: !!interval.estimated && (!selected || trip.sources.distance !== 'dashboard') });
+      estimated: selected ? trip.estimated : !!interval.estimated });
   }
   return { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, estimates, counterConflicts, tankIntervals: intervals };
 }
