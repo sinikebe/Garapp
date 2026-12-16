@@ -198,6 +198,45 @@ function estimatedCostSummary(cycles) {
   };
 }
 
+// Between two *recorded* full-tank counters, calendar distances and selected
+// board distances must fit the same span. A single residual is identifiable.
+// Never turn that distance into another odometer or change a manual choice.
+function reconcileDistances(context, trips) {
+  let span = [];
+  for (const interval of context.intervals.values()) {
+    if (interval.from.odometer != null || span.at(-1)?.to !== interval.from) span = [];
+    if (!span.length && interval.from.odometer == null) continue;
+    span.push(interval);
+    if (interval.to.odometer == null || span.length < 2) continue;
+    const total = interval.to.odometer - span[0].from.odometer;
+    const automatic = [];
+    let fixed = 0, provisional = 0, complete = total > 0;
+    for (const cycle of span) {
+      const trip = trips.get(cycle.to.id);
+      const selected = trip?.match && trip.board.distance != null;
+      if (selected) fixed += trip.selected.distance;
+      else if (cycle.estimated && cycle.distance > 0) {
+        automatic.push(cycle);
+        provisional += cycle.distance;
+      } else complete = false;
+    }
+    if (!automatic.length || !fixed || Math.abs(total - fixed - provisional) < 1e-7) continue;
+    const residual = total - fixed;
+    for (const cycle of automatic) {
+      if (complete && automatic.length === 1 && residual > 0) {
+        // Keep the original segment proportions for partial purchase costing.
+        cycle.counterDistance = cycle.distance;
+        cycle.distance = residual;
+      } else {
+        cycle.reason = 'ambiguous';
+        cycle.distance = undefined;
+        cycle.estimated = false;
+      }
+      if (trips.has(cycle.to.id)) trips.set(cycle.to.id, compareTrip(cycle.to, context, cycle));
+    }
+  }
+}
+
 /** Shared by live form checks, the journal and the statistical views. */
 export function fuelPeriods(vehicle, date = today()) {
   const actual = vehicle.records.filter((record) => record.type === 'fuel' && record.status !== 'planned');
@@ -264,6 +303,7 @@ export function fuelPeriods(vehicle, date = today()) {
   for (const record of vehicle.records) {
     if (record.tripComputer) trips.set(record.id, compareTrip(record, context, intervals.get(record.id)));
   }
+  reconcileDistances(context, trips);
   if (trips.size > 1) checkTripSeries(trips, intervals);
   const cycles = [];
   for (const interval of intervals.values()) {
@@ -279,7 +319,7 @@ export function fuelPeriods(vehicle, date = today()) {
     const dashboard = !!sources && (sources.distance === 'dashboard' || sources.consumption === 'dashboard'
       || sources.consumption === 'station' && trip.reference.distance == null
       || sources.consumption === 'reference' && sources.consumed === 'dashboard');
-    cycles.push({ ...interval, counterDistance: interval.distance, distance, consumption, dashboard,
+    cycles.push({ ...interval, counterDistance: interval.counterDistance ?? interval.distance, distance, consumption, dashboard,
       estimated: selected ? trip.estimated : !!interval.estimated });
   }
   return { cycles, issues, history, future, undated, theoreticalTankCapacity, effectiveTankCapacity, readings, trips, estimates, counterConflicts, tankIntervals: intervals };

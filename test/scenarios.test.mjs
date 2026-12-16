@@ -186,6 +186,26 @@ test('a calendar interpolation cannot cross a later deduction or count a stretch
   }
 });
 
+test('one unknown trip takes only the remaining distance between real counters, without assigning another counter', () => {
+  for (const id of ['gap', 'start']) for (const choice of ['reference', 'dashboard']) {
+    const car = vehicle('chain');
+    delete record(car, id).tripComputer;
+    for (const entry of car.records) if (entry.tripComputer) entry.tripComputer.distanceSource = choice;
+    const before = structuredClone(car);
+    const stats = fuelStatistics(car, options);
+    assert.deepEqual(stats.cycles.map(cycle => cycle.distance), [200, 300, 500]);
+    assert.equal(stats.cycleDistance, 1000);
+    assert.equal(stats.consumption, 6);
+    assert.equal(stats.estimatedCycles, 1);
+    const data = graphData(car, options);
+    assert.deepEqual([...data.estimates.keys()], ['start']);
+    assert.deepEqual(data.series.consumption.points.at(-1).values, [6]);
+    assert.equal(data.series.consumption.points.at(-1).estimated, true);
+    assert.equal(distanceColumns(data)[0].value, 1000);
+    assert.deepEqual(car, before);
+  }
+});
+
 test('overlapping positive stretches around a decrease cannot inflate calendar distance', () => {
   const car = vehicle('cycle');
   record(car, 'service').odometer = 20500;
