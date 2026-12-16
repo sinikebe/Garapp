@@ -354,6 +354,9 @@ virgules. Les avertissements laissent le choix de la valeur à retenir.
 Garapp ne compare jamais la distance de bord à une estimation. Si un compteur
 manque, la moyenne de bord reste comparable au volume de la station rapporté
 à la distance de bord. Une interpolation ne déclenche pas d’alerte d’écart.
+Si une interpolation choisie change sensiblement le cumul des kilomètres,
+le détail du trajet et les statistiques précisent le total retenu et la
+distance observée. Le choix reste modifiable.
 
 **Statistiques → Relevés de bord** conserve chaque période séparément.
 Ouvrez une ligne pour consulter le détail et les deux sources. Plusieurs

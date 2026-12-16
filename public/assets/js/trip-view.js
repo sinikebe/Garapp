@@ -50,6 +50,7 @@ function tripInfo(trip) {
   const details = [];
   if (trip.startKm != null && trip.endKm != null) details.push(`Compteur de ${formatNumber(trip.startKm)} à ${formatNumber(trip.endKm)} km`);
   if (trip.series) details.push(trip.series);
+  if (trip.distanceNote) details.push(trip.distanceNote);
   if (trip.selected.distance == null && trip.impliedDistance != null) details.push(`Distance déduite des litres et de la moyenne ≈ ${shown(trip.impliedDistance, 'km')}`);
   if (trip.selected.consumed == null && trip.impliedLitres != null) details.push(`Volume déduit de la distance et de la moyenne ≈ ${shown(trip.impliedLitres, 'L')}`);
   if (trip.share != null) details.push(`${formatNumber(+trip.share.toFixed(1))} % sans consommation`);
@@ -87,6 +88,7 @@ export function tripDetail(trip) {
 
 export function tripHistoryMarkup(trips) {
   if (!trips.length) return '';
+  const notes = new Set(trips.map(trip => trip.distanceNote).filter(Boolean));
   const rows = trips.map((trip) => {
     const cells = Object.entries(TRIP_FIELDS).map(([key]) => {
       const value = CHOICES.includes(key) ? trip.selected[key] : trip.board[key];
@@ -98,6 +100,7 @@ export function tripHistoryMarkup(trips) {
       ${trip.warnings.length ? '<span class="trip-flag">⚠ À vérifier</span>' : ''}</th>${cells}</tr>`;
   }).join('');
   return `<section class="trip-history"><h3>Relevés de bord</h3><p class="hint" data-help-keep>Chaque ligne indique les valeurs retenues. Ouvrez la période pour voir les écarts. Les périodes peuvent se chevaucher.</p>
+    ${[...notes].map(note => `<p class="trip-estimate">≈ ${esc(note)}</p>`).join('')}
     <div class="stats-table-wrap" role="region" aria-label="Relevés de bord par période" tabindex="0"><table><thead><tr><th scope="col">Période</th>
     <th scope="col">L/100 km</th><th scope="col">Distance (km)</th><th scope="col">Consommés (L)</th><th scope="col">Vitesse (km/h)</th><th scope="col">Sans conso (km)</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }

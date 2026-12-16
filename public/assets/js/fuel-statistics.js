@@ -222,26 +222,34 @@ function distanceConflict(bounds, lengths, significant) {
       const min = bounds[to].min - bounds[from].max;
       if (max < 0 || min > max) continue; // An inversion has its own diagnostic.
       const limit = km > max ? max : !missing && km < min ? min : null;
-      if (limit != null && significant(km, limit)) return { from, to, km, missing, min, max, limit };
+      if (limit != null && significant(km, limit, from, to)) return { from, to, km, missing, min, max, limit };
     }
   }
   return null;
+}
+
+function distanceSummary(span, { from, to, km, missing, min, max, limit }, manual) {
+  const qualifier = min === max ? '' : limit === max ? 'au plus ' : 'au moins ';
+  const amount = (missing ? 'au moins ' : '') + formatMileage(km);
+  const source = manual ? `les distances retenues totalisent ${amount}, interpolation incluse` : `le tableau de bord indique ${amount}`;
+  return `Du ${formatDate(span[from].from.date)} au ${formatDate(span[to - 1].to.date)}, ${source}. Les compteurs indiquent ${qualifier}${formatMileage(limit)}.`;
 }
 
 function reconcileSpan(span, bounds, context, trips) {
   const sources = span.map(cycle => trips.get(cycle.to.id));
   const board = sources.map(trip => trip?.match ? trip.board.distance : null);
   if (!board.some(value => value != null)) return;
+  const chosen = board.map((km, i) => km == null ? null : sources[i].selected.distance);
   const automatic = span.filter((cycle, i) => board[i] == null);
   if (automatic.length) {
     const start = bounds[0], end = bounds.at(-1);
     const exact = start.observed && end.observed;
-    const lengths = span.map((cycle, i) => board[i] != null ? sources[i].selected.distance : cycle.distance);
+    const lengths = span.map((cycle, i) => chosen[i] ?? cycle.distance);
     // Resolve a unique remainder before judging a calendar interpolation.
     // The interpolation may already have crossed a later board estimate.
     const single = automatic.length === 1 && automatic[0];
     const residual = single && exact && single.interpolatedDistance != null
-      ? end.min - start.min - lengths.reduce((sum, length, i) => sum + (board[i] != null ? length : 0), 0)
+      ? end.min - start.min - chosen.reduce((sum, length) => sum + (length ?? 0), 0)
       : null;
     if (residual > 0) lengths[span.indexOf(single)] = residual;
     const conflict = distanceConflict(bounds, lengths, (a, b) => Math.abs(a - b) > 1e-7);
@@ -260,14 +268,26 @@ function reconcileSpan(span, bounds, context, trips) {
     }
   }
 
+  // A deliberate mix of calendar and dashboard values can cover more or less
+  // than the observed span. Explain its effect without flagging a driver error.
+  const manual = chosen.map((km, i) => km != null && sources[i].estimated);
+  if (manual.includes(true)) {
+    const mismatch = distanceConflict(bounds, chosen, (km, limit, from, to) =>
+      distanceDiverges(km, limit) && manual.slice(from, to).includes(true));
+    if (mismatch) {
+      const note = distanceSummary(span, mismatch, true);
+      for (const trip of sources.slice(mismatch.from, mismatch.to)) {
+        if (trip?.match && trip.board.distance != null) trip.distanceNote = note;
+      }
+    }
+  }
+
   // Warnings compare independent inputs only. Never use an interpolation or
   // a reconstructed counter as evidence against a dashboard reading.
   const issue = distanceConflict(bounds, board, distanceDiverges);
   if (!issue) return;
-  const { from, to, km, missing, min, max, limit } = issue;
-  const qualifier = min === max ? '' : limit === max ? 'au plus ' : 'au moins ';
-  const message = `Du ${formatDate(span[from].from.date)} au ${formatDate(span[to - 1].to.date)}, le tableau de bord indique ${missing ? 'au moins ' : ''}${formatMileage(km)}. Les compteurs indiquent ${qualifier}${formatMileage(limit)}. Vérifiez les distances et les dates.`;
-  for (const trip of sources.slice(from, to)) {
+  const message = distanceSummary(span, issue, false) + ' Vérifiez les distances et les dates.';
+  for (const trip of sources.slice(issue.from, issue.to)) {
     if (trip?.match && trip.board.distance != null && !trip.warnings.some(w => w.code === 'counterConflict' || w.code === 'distance')) {
       trip.warnings.push({ code: 'tankDistance', text: message });
     }

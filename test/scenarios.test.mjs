@@ -8,7 +8,7 @@ import { fuelPeriods, fuelStatistics } from '../public/assets/js/fuel-statistics
 import { graphData, graphLayout, distanceColumns } from '../public/assets/js/graph-data.js';
 import { explorerSelection, explorerSvg, graphOperationMarkers } from '../public/assets/js/graph-view.js';
 import { recordsMarkup } from '../public/assets/js/overview-view.js';
-import { mountTripEditor } from '../public/assets/js/trip-view.js';
+import { mountTripEditor, tripDetail, tripHistoryMarkup } from '../public/assets/js/trip-view.js';
 
 const read = name => readFileSync(new URL('./fixtures/scenarios/' + name, import.meta.url), 'utf8');
 const raw = read('garage.json'), expected = JSON.parse(read('expected.json'));
@@ -289,6 +289,27 @@ test('a reset reading can veto a remainder without becoming an observation or an
     assert.equal(fuelPeriods(car, options.date).tankIntervals.get('gap').interpolatedDistance, raw);
     assert.equal(fuelStatistics(car, options).cycleDistance, 1000);
   }
+});
+
+test('a manual mix of distances explains a divergent total without flagging the original readings', () => {
+  const car = vehicle('chain');
+  record(car, 'gap').date = '2026-03-02';
+  const choice = record(car, 'start').tripComputer;
+  choice.preferInterpolation = true;
+  const stats = fuelStatistics(car, options);
+  assert.equal(stats.cycleDistance, 1300);
+  assert.equal(stats.estimatedCycles, 1);
+  assert.equal(distanceColumns(graphData(car, options))[0].value, 1000);
+  for (const trip of stats.trips) {
+    assert.deepEqual(trip.warnings, []);
+    assert.match(tripDetail(trip), /1\s300 km, interpolation incluse.*1\s000 km/);
+  }
+  assert.equal(tripHistoryMarkup(stats.trips).match(/interpolation incluse/g).length, 1);
+  assert.equal(choice.preferInterpolation, true);
+  delete choice.preferInterpolation;
+  const automatic = fuelStatistics(car, options);
+  assert.equal(automatic.cycleDistance, 1000);
+  assert.doesNotMatch(tripHistoryMarkup(automatic.trips), /interpolation incluse/);
 });
 
 test('overlapping positive stretches around a decrease cannot inflate calendar distance', () => {
